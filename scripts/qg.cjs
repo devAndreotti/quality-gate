@@ -151,7 +151,10 @@ const COMMANDS = {
     ],
   },
   secrets: { script: 'secret-scan.cjs', args: [] },
-  coverage: { script: 'quality-gate.js', args: ['check'] },
+  coverage: {
+    script: 'quality-gate.js',
+    args: (cwd, extras) => (['check', 'report', 'update', 'init'].includes(extras[0]) ? [] : ['check']),
+  },
   diff: {
     script: 'diff-coverage-gate.cjs',
     args: (cwd, extras) => (extras.includes('--base') ? [] : ['--base', `origin/${baseBranch(cwd)}`]),
@@ -324,7 +327,11 @@ const DETAILS = {
   coverage: [
     'Compara cobertura e tamanho de arquivo com scripts/baseline.json.',
     'lê coverage/ (rode os testes com coverage antes)',
-    ['qg coverage', 'qg coverage update   # aceita os números atuais como novo baseline'],
+    [
+      'qg coverage',
+      'qg coverage report',
+      'qg coverage update   # aceita os números atuais como novo baseline',
+    ],
   ],
   diff: [
     'Cobertura só das linhas que mudaram, contra a branch base (policy.install.branches[0]).',

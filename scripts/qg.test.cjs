@@ -49,6 +49,7 @@ test('resolve maps every command to its script and default arguments, passing ex
   assert.deepEqual(resolve(['snapshot', '--pr', '7'], ROOT, tmp).run.args.slice(0, 1), ['--output']);
   assert.deepEqual(resolve(['html'], ROOT, tmp).run.args.slice(-1), ['--open']);
   assert.deepEqual(resolve(['coverage'], ROOT).run.args, ['check']);
+  assert.deepEqual(resolve(['coverage', 'update'], ROOT).run.args, ['update']);
   for (const name of Object.keys(COMMANDS)) {
     assert.ok(fs.existsSync(resolve([name], ROOT).run.script), `script de ${name} existe`);
   }
