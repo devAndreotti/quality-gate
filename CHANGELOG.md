@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `qg` without arguments opens an interactive menu (arrows or hotkeys). The help is grouped and colored (honors `NO_COLOR` and `FORCE_COLOR`).
+- Added `qg html` (HTML dashboard in `.quality-gate/reports/`, opened in the browser) and `qg snapshot` (PR state of the current branch, read by the dashboard).
+- The terminal dashboard and the HTML page were redesigned. Both use the project's base branch (first of `policy.install.branches`) instead of always `main`, and the dashboard shows the remote as `owner/repo` only.
+- `qg diff` defaults to the same base branch; an explicit `--base` wins.
 - Added `qg init` (Node, `scripts/init.cjs`): company-mode install and update without PowerShell. It installs only scripts, policy and the gate workflow, keeps a manifest, and refuses to overwrite project files it did not install.
 - The Node workflow detects the package manager from the lockfile (npm, pnpm, Yarn 1, Yarn 2+ via corepack) and reads `.nvmrc`. It also gains runner labels, push branches, a fork guard on self-hosted runners and an optional secret scan.
 - The Node workflow pins actions by SHA, including the SonarCloud quality gate action that was on `@master`. The default Node version is now 24 (it was 20, which is EOL).

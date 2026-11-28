@@ -138,6 +138,11 @@ Rodar o `init` de novo atualiza os scripts e reaproveita as opções gravadas em
 Se o projeto já tiver um arquivo com o mesmo nome de um script do gate, o init para e lista os conflitos (`--force` sobrescreve).
 No PowerShell: `qg-init -Company -RunsOn self-hosted,<label> -Branches dev,main`.
 
+No projeto instalado, `node scripts/qg.cjs` sem argumentos abre um menu interativo (↑/↓ ou a letra do atalho, `q` sai).
+`qg help` lista os comandos. `qg dashboard` é o painel ao vivo no terminal (`h` abre o HTML), `qg html` gera
+`.quality-gate/reports/dashboard.html` e abre no navegador, e `qg snapshot` grava o estado do PR da branch atual.
+`qg diff` e o painel comparam com a primeira branch de `policy.install.branches` (a branch base dos PRs).
+
 ### 2. Variáveis de ambiente
 
 | Variável | Descrição | Exemplo |

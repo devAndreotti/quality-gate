@@ -30,13 +30,13 @@ test('formatAge reports seconds, minutes and hours relative to now', () => {
   assert.equal(formatAge(null), null);
 
   const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-  assert.equal(formatAge(tenMinutesAgo), '10min atras');
+  assert.equal(formatAge(tenMinutesAgo), '10min atrás');
 
   const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
-  assert.equal(formatAge(threeHoursAgo), '3h atras');
+  assert.equal(formatAge(threeHoursAgo), '3h atrás');
 
   const future = new Date(Date.now() + 60 * 60 * 1000);
-  assert.equal(formatAge(future), '0s atras', 'future timestamps are clamped to zero');
+  assert.equal(formatAge(future), '0s atrás', 'future timestamps are clamped to zero');
 });
 
 test('collectState returns nulls and no snapshot for a bare directory', (t) => {
@@ -91,9 +91,9 @@ test('render shows ratchet rows with pass and fail icons and the metric label', 
     }),
   );
 
-  assert.match(output, /✅ cov\/lines\s+80 -> 85 \(\+5\)/);
-  assert.match(output, /❌ cov\/branches\s+70 -> 60 \(-10\)/);
-  assert.doesNotMatch(output, /sem metricas coletadas/);
+  assert.match(output, /✔ cov\/lines\s+80 → 85 \(\+5\)/);
+  assert.match(output, /✖ cov\/branches\s+70 → 60 \(-10\)/);
+  assert.doesNotMatch(output, /sem métricas coletadas/);
 });
 
 test('render handles empty input: no ratchet rows, no snapshot, unknown branch and remote', () => {
@@ -107,18 +107,18 @@ test('render handles empty input: no ratchet rows, no snapshot, unknown branch a
     }),
   );
 
-  assert.match(output, /\(sem metricas coletadas ainda\)/);
+  assert.match(output, /\(sem métricas coletadas ainda\)/);
   assert.match(output, /nenhum snapshot salvo ainda/);
-  assert.match(output, /Branch\s+desconhecida/);
-  assert.match(output, /Remoto\s+nao configurado/);
+  assert.match(output, /branch desconhecida → main/);
+  assert.match(output, /remoto não configurado/);
 });
 
 test('render reports a missing quality-gate script and a ratchet error', () => {
   const missing = render('/repo', baseState({ ratchet: null }));
-  assert.match(missing, /scripts\/quality-gate\.js nao encontrado neste projeto/);
+  assert.match(missing, /scripts\/quality-gate\.js não encontrado neste projeto/);
 
   const failed = render('/repo', baseState({ ratchet: { error: 'kaboom' } }));
-  assert.match(failed, /⚠️ {2}kaboom/);
+  assert.match(failed, /⚠ kaboom/);
 });
 
 test('render shows snapshot status label, PR header and merge blockers', () => {
@@ -130,7 +130,8 @@ test('render shows snapshot status label, PR header and merge blockers', () => {
     }),
   );
   assert.match(ready, /#7 Feature/);
-  assert.match(ready, /Status\s+ready\s+\(5min atras\)/);
+  assert.match(ready, /merge\s+pronto/);
+  assert.match(ready, /5min atrás/);
 
   const blocked = render(
     '/repo',
@@ -142,8 +143,8 @@ test('render shows snapshot status label, PR header and merge blockers', () => {
       snapshotAge: new Date(Date.now() - 30 * 1000),
     }),
   );
-  assert.match(blocked, /Status\s+blocked/);
-  assert.match(blocked, /⚠️ {2}CI vermelho/);
+  assert.match(blocked, /merge\s+bloqueado/);
+  assert.match(blocked, /⚠ CI vermelho/);
 
   const advisory = render(
     '/repo',
@@ -152,7 +153,7 @@ test('render shows snapshot status label, PR header and merge blockers', () => {
       snapshotAge: new Date(Date.now() - 60 * 1000),
     }),
   );
-  assert.match(advisory, /Status\s+advisory/);
+  assert.match(advisory, /merge\s+com avisos/);
   assert.match(advisory, /#\? /, 'missing PR number falls back to ?');
 });
 
@@ -231,12 +232,29 @@ test('render lists each check with its status icon, and shows the error when che
     },
   });
   assert.match(ok, /commit abc1234 · 4 checks/);
-  assert.match(ok, /✅ Lint/);
-  assert.match(ok, /❌ CodeQL/);
-  assert.match(ok, /⏳ Scorecard/);
-  assert.match(ok, /⚪ Dashboard/);
+  assert.match(ok, /✔ Lint/);
+  assert.match(ok, /✖ CodeQL/);
+  assert.match(ok, /◌ Scorecard/);
+  assert.match(ok, /○ Dashboard/);
   const failed = render('/tmp/none', { ...base, checks: { error: 'gh indisponível' } });
   assert.match(failed, /gh indisponível/);
   const empty = render('/tmp/none', { ...base, checks: { sha: 'abc1234', checks: [] } });
   assert.match(empty, /nenhum check reportado ainda/);
+});
+
+test('keyAction maps q, Ctrl+C and Esc to quit, r to refresh, h to html', () => {
+  const { keyAction } = require('./dashboard.cjs');
+  for (const key of ['q', String.fromCharCode(3), String.fromCharCode(27)])
+    assert.equal(keyAction(key), 'quit');
+  assert.equal(keyAction('r'), 'refresh');
+  assert.equal(keyAction('h'), 'html');
+  assert.equal(keyAction('x'), null);
+});
+
+test('openHtml publishes into .quality-gate/reports and opens the file', () => {
+  const { openHtml } = require('./dashboard.cjs');
+  const opened = [];
+  const out = openHtml('/repo', { publish: ({ out: target }) => target, open: (file) => opened.push(file) });
+  assert.equal(out, path.join('/repo', '.quality-gate', 'reports', 'dashboard.html'));
+  assert.deepEqual(opened, [out]);
 });
