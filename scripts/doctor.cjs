@@ -24,7 +24,17 @@ const {
   parseWorkflowJobNames,
 } = require('./lib/workflow.cjs');
 
-const { displayWidth, padEnd, renderHeaderBox, renderSection } = require('./lib/console-ui.cjs');
+const {
+  colorEnabled,
+  displayWidth,
+  heading,
+  padEnd,
+  palette,
+  renderBox,
+  spread,
+  truncate,
+  uiWidth,
+} = require('./lib/console-ui.cjs');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 
@@ -418,35 +428,42 @@ function analyzeQualityGate(options = {}) {
   return { root, mode, checks, summary, policy };
 }
 
-function statusIcon(level) {
-  if (level === 'ok') return '✅';
-  if (level === 'warn') return '⚠️ ';
-  return '❌';
+const LEVELS = { ok: ['green', '✔'], warn: ['yellow', '▲'], fail: ['red', '✖'] };
+
+// Relatório no estilo do menu do qg: moldura com o placar, uma linha por check.
+function renderReport(result, options = {}, c = palette(false), width = 60) {
+  const { ok, warn, fail } = result.summary;
+  const score = `${c.green(`${ok} ok`)} ${c.gray('·')} ${(warn ? c.yellow : c.gray)(`${warn} avisos`)} ${c.gray('·')} ${(fail ? c.red : c.gray)(`${fail} falhas`)}`;
+  const lines = [
+    renderBox(
+      [
+        spread(`${c.bold(c.cyan('◈ Quality Gate'))} ${c.gray('· doctor')}`, score, width - 2),
+        `  ${c.gray(`instalação em ${path.basename(result.root || '')}`)}`,
+      ],
+      { width, paint: c.cyan },
+    ),
+    '',
+  ];
+  if (options.dryRun) {
+    lines.push(` ${c.yellow('▲')} ${c.gray('--dry-run: auditoria só de leitura, nada seria alterado')}`, '');
+  }
+  const color = fail ? 'red' : warn ? 'yellow' : 'green';
+  lines.push(heading(c, color, 'Checks', '', width));
+  const nameWidth = Math.max(0, ...result.checks.map((check) => displayWidth(check.name)));
+  for (const check of result.checks) {
+    const [tone, mark] = LEVELS[check.level] || LEVELS.fail;
+    const detail = truncate(check.detail, Math.max(10, width - nameWidth - 5));
+    lines.push(`   ${c[tone](mark)} ${padEnd(c.white(check.name), nameWidth)}  ${c.gray(detail)}`);
+  }
+  lines.push('', ` ${c.gray('─'.repeat(width + 2))}`);
+  if (fail) lines.push(` ${c.red(`✖ ${fail} falha(s): corrija antes de abrir o PR`)}`);
+  else if (warn) lines.push(` ${c.yellow(`▲ ${warn} aviso(s), nenhuma falha`)}`);
+  else lines.push(` ${c.green('✔ instalação completa, nada a corrigir')}`);
+  return lines.join('\n');
 }
 
 function printReport(result, options = {}) {
-  console.log('');
-  console.log(renderHeaderBox('Quality Gate Doctor', { icon: '◆' }));
-  console.log('');
-
-  if (options.dryRun) {
-    console.log(
-      ' ⚠️  --dry-run ativo: auditoria read-only; nenhuma alteracao seria feita de qualquer forma.',
-    );
-    console.log('');
-  }
-
-  console.log(renderSection('Checks', '▤'));
-  const nameWidth = Math.max(0, ...result.checks.map((check) => displayWidth(check.name)));
-  for (const check of result.checks) {
-    console.log(`    ${statusIcon(check.level)} ${padEnd(check.name, nameWidth)}  ${check.detail}`);
-  }
-
-  console.log('');
-  const summaryIcon = result.summary.fail > 0 ? '❌' : result.summary.warn > 0 ? '⚠️ ' : '✅';
-  console.log(
-    ` ${summaryIcon} Resultado: ${result.summary.ok} ok, ${result.summary.warn} avisos, ${result.summary.fail} falhas`,
-  );
+  console.log(renderReport(result, options, palette(colorEnabled()), uiWidth()));
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -483,6 +500,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  renderReport,
   analyzeQualityGate,
   checkProjectSurfaces,
   requiredFiles,

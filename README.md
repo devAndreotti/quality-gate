@@ -142,6 +142,10 @@ No projeto instalado, `node scripts/qg.cjs` sem argumentos abre um menu interati
 `qg help` lista os comandos. `qg dashboard` é o painel ao vivo no terminal (`h` abre o HTML), `qg html` gera
 `.quality-gate/reports/dashboard.html` e abre no navegador, e `qg snapshot` grava o estado do PR da branch atual.
 `qg diff` e o painel comparam com a primeira branch de `policy.install.branches` (a branch base dos PRs).
+`qg fleet` mostra vários repos (terminal e `.quality-gate/reports/fleet.html`). O catálogo vem de
+`.quality-gate/fleet-github.json` no projeto ou, se não existir, de `~/.config/quality-gate/fleet-github.json`;
+os repos podem ser `owner/nome`. Visual: a largura acompanha o terminal (`QG_WIDTH` força), `NO_COLOR` desliga
+as cores e `QG_NERD=1` liga os ícones Nerd Font.
 
 ### 2. Variáveis de ambiente
 

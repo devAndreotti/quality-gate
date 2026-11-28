@@ -226,7 +226,7 @@ test('renderHtml escapes names and shows status, gate, coverage and alerts', () 
   assert.match(html, />91\.3%</);
   assert.match(html, /2 \/ n\/d/);
   assert.match(html, /erro/);
-  assert.match(html, /<td>n\/d<\/td>/);
+  assert.match(html, /<td class="num">n\/d<\/td>/);
 });
 
 test('parseArgs reads flags and rejects unknown ones and flags without values', () => {
@@ -303,4 +303,55 @@ test('main collects, writes history and dashboard, and honours --json and --stri
 
 test('defaultExec runs a command and returns its trimmed output, without touching the network', () => {
   assert.equal(defaultExec(process.execPath, ['-e', 'process.stdout.write("  ok  ")']), 'ok');
+});
+
+test('parseCatalog accepts owner/name entries without a top-level owner, and collectRepo uses them', () => {
+  const c = parseCatalog({ repos: ['a/x', { name: 'b/y' }] });
+  assert.equal(c.owner, '');
+  const calls = [];
+  const r = collectRepo(
+    c.owner,
+    c.repos[0],
+    [],
+    (cmd, args) => {
+      calls.push(args.join(' '));
+      return null;
+    },
+    NOW,
+  );
+  assert.equal(r.full, 'a/x');
+  assert.match(calls[0], /repos\/a\/x/);
+  assert.throws(() => parseCatalog({ repos: ['solto'] }), /sem "owner"/);
+});
+
+test('resolveCatalog falls back to the user catalog only when the project default is missing', () => {
+  const { resolveCatalog, userCatalogPath } = require('./fleet-github.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-cfg-'));
+  const env = { XDG_CONFIG_HOME: dir };
+  assert.equal(resolveCatalog('outro.json', env), 'outro.json');
+  assert.equal(resolveCatalog('.quality-gate/fleet-github.json', env), '.quality-gate/fleet-github.json');
+  fs.mkdirSync(path.dirname(userCatalogPath(env)), { recursive: true });
+  fs.writeFileSync(userCatalogPath(env), '{}');
+  assert.equal(resolveCatalog('.quality-gate/fleet-github.json', env), userCatalogPath(env));
+});
+
+test('main writes the dashboard and opens it with --open', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-open-'));
+  const catalog = path.join(dir, 'c.json');
+  fs.writeFileSync(catalog, JSON.stringify({ owner: 'o', repos: ['x'] }));
+  const opened = [];
+  const out = path.join(dir, 'sub', 'f.html');
+  const r = main(
+    ['--catalog', catalog, '--dashboard', out, '--open', '--history', path.join(dir, 'h.jsonl')],
+    {
+      exec: () => {
+        throw new Error('offline');
+      },
+      now: NOW,
+      open: (file) => opened.push(file),
+    },
+  );
+  assert.equal(r.code, 0);
+  assert.ok(fs.existsSync(out));
+  assert.deepEqual(opened, [path.resolve(out)]);
 });

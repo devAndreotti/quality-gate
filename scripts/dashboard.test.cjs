@@ -91,8 +91,9 @@ test('render shows ratchet rows with pass and fail icons and the metric label', 
     }),
   );
 
-  assert.match(output, /✔ cov\/lines\s+80 → 85 \(\+5\)/);
-  assert.match(output, /✖ cov\/branches\s+70 → 60 \(-10\)/);
+  assert.match(output, /✔ cov\/lines\s+85\s+▲ \+5\s+base 80/);
+  assert.match(output, /✖ cov\/branches\s+60\s+▼ -10\s+base 70/);
+  assert.match(output, /RATCHET\s+1\/2 passando/);
   assert.doesNotMatch(output, /sem métricas coletadas/);
 });
 
@@ -129,8 +130,9 @@ test('render shows snapshot status label, PR header and merge blockers', () => {
       snapshotAge: new Date(Date.now() - 5 * 60 * 1000),
     }),
   );
-  assert.match(ready, /#7 Feature/);
-  assert.match(ready, /merge\s+pronto/);
+  assert.match(ready, /PR #7/);
+  assert.match(ready, /Feature/);
+  assert.match(ready, /pronto para merge/);
   assert.match(ready, /5min atrás/);
 
   const blocked = render(
@@ -143,8 +145,8 @@ test('render shows snapshot status label, PR header and merge blockers', () => {
       snapshotAge: new Date(Date.now() - 30 * 1000),
     }),
   );
-  assert.match(blocked, /merge\s+bloqueado/);
-  assert.match(blocked, /⚠ CI vermelho/);
+  assert.match(blocked, /bloqueado/);
+  assert.match(blocked, /• CI vermelho/);
 
   const advisory = render(
     '/repo',
@@ -153,8 +155,8 @@ test('render shows snapshot status label, PR header and merge blockers', () => {
       snapshotAge: new Date(Date.now() - 60 * 1000),
     }),
   );
-  assert.match(advisory, /merge\s+com avisos/);
-  assert.match(advisory, /#\? /, 'missing PR number falls back to ?');
+  assert.match(advisory, /pronto, com avisos/);
+  assert.match(advisory, /PR #\?/, 'missing PR number falls back to ?');
 });
 
 const { collectChecks, parseRepoSlug, summarizeChecks } = require('./dashboard.cjs');

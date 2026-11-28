@@ -12,6 +12,7 @@ const {
   main,
   menuAction,
   readKey,
+  renderHelp,
   renderMenu,
   resolve,
   runMenu,
@@ -92,11 +93,11 @@ test('e2e: qg secrets runs the scanner in a clean repo and exits 0', () => {
   assert.match(r.stdout, /PASSED/);
 });
 
-test('every command in the help groups exists, hotkeys are unique, and init/fleet stay out of the menu', () => {
+test('every command in the help groups exists, hotkeys are unique, and init stays out of the menu', () => {
   const items = GROUPS.flatMap((group) => group.items);
   for (const item of items) assert.ok(COMMANDS[item.name], `comando ${item.name}`);
   assert.equal(new Set(items.map((item) => item.key)).size, items.length);
-  assert.ok(!MENU_ITEMS.some((item) => ['init', 'fleet'].includes(item.name)));
+  assert.ok(!MENU_ITEMS.some((item) => item.name === 'init'));
 });
 
 test('menuAction moves with arrows (wrapping), runs by Enter or hotkey, and quits', () => {
@@ -113,9 +114,9 @@ test('menuAction moves with arrows (wrapping), runs by Enter or hotkey, and quit
 
 test('renderMenu marks the selected item and lists only menu items', () => {
   const out = renderMenu(palette(false), ROOT, { project: 'demo', branch: 'feat/x', base: 'dev' }, 1);
-  assert.ok(out.includes(`❯ [${MENU_ITEMS[1].key}] ${MENU_ITEMS[1].name}`));
-  assert.match(out, /demo\s+feat\/x → dev/);
-  assert.doesNotMatch(out, /\[i\] init/);
+  assert.ok(out.includes(`❯ [ ${MENU_ITEMS[1].key} ] ${MENU_ITEMS[1].name}`));
+  assert.match(out, /demo · feat\/x → dev/);
+  assert.doesNotMatch(out, /\[ i \] init/);
 });
 
 test('baseBranch prefers policy.install.branches, then origin/HEAD, then main', () => {
@@ -187,4 +188,18 @@ test('readKey toggles raw mode around a single keypress', async () => {
   stdin.emit('keypress', 'a', { name: 'a' });
   assert.deepEqual(await pending, { name: 'a', sequence: 'a' });
   assert.deepEqual(modes, [true, false]);
+});
+
+test('renderMenu shows the status line and the last command result; help lists init', () => {
+  const c = palette(false);
+  const info = { project: 'demo', branch: 'b', base: 'dev' };
+  const ok = renderMenu(c, ROOT, info, 0, {
+    width: 80,
+    status: 'ratchet ✔ 5/5',
+    last: { name: 'doctor', code: 0 },
+  });
+  assert.match(ok, /ratchet ✔ 5\/5/);
+  assert.match(ok, /último: doctor ✔/);
+  assert.match(renderMenu(c, ROOT, info, 0, { last: { name: 'pr', code: 2 } }), /último: pr ✖ 2/);
+  assert.match(renderHelp(c, ROOT, info, 80), /\[ i \] init/);
 });

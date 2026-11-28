@@ -188,3 +188,28 @@ test('release mode treats optional Sonar as non-blocker and fails on template ba
   assert.doesNotMatch(releaseGate.detail, /SonarCloud configurado/);
   assert.match(releaseGate.detail, /baseline\.json real/);
 });
+
+test('renderReport shows the score, one line per check and a verdict for each outcome', () => {
+  const { renderReport } = require('./doctor.cjs');
+  const { palette } = require('./lib/console-ui.cjs');
+  const base = {
+    root: '/x/proj',
+    checks: [
+      { level: 'ok', name: 'A', detail: 'tudo certo' },
+      { level: 'warn', name: 'B', detail: 'atenção' },
+    ],
+  };
+  const warn = renderReport(
+    { ...base, summary: { ok: 1, warn: 1, fail: 0 } },
+    { dryRun: true },
+    palette(false),
+    70,
+  );
+  assert.match(warn, /1 ok · 1 avisos · 0 falhas/);
+  assert.match(warn, /✔ A\s+tudo certo/);
+  assert.match(warn, /▲ B\s+atenção/);
+  assert.match(warn, /--dry-run/);
+  assert.match(warn, /1 aviso\(s\), nenhuma falha/);
+  assert.match(renderReport({ ...base, summary: { ok: 1, warn: 0, fail: 2 } }), /2 falha\(s\)/);
+  assert.match(renderReport({ ...base, summary: { ok: 2, warn: 0, fail: 0 } }), /instalação completa/);
+});
