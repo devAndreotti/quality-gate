@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { openFile } = require('./dashboard-publish.cjs');
-const { colorEnabled, heading, palette } = require('./lib/console-ui.cjs');
+const { bar, colorEnabled, heading, padEnd, palette, uiWidth } = require('./lib/console-ui.cjs');
 const { PAGE_CSS } = require('./lib/html-theme.cjs');
 
 const DEFAULT_CATALOG = '.quality-gate/fleet-github.json';
@@ -32,6 +32,11 @@ function resolveCatalog(file, env = process.env) {
   if (file !== DEFAULT_CATALOG || fs.existsSync(file)) return file;
   const user = userCatalogPath(env);
   return fs.existsSync(user) ? user : file;
+}
+
+// Página da frota: junto do histórico, fora de qualquer repo (mostra todos os projetos).
+function defaultDashboardPath(env = process.env) {
+  return path.join(path.dirname(defaultHistoryPath(env)), 'fleet.html');
 }
 
 function defaultHistoryPath(env = process.env) {
@@ -203,22 +208,54 @@ const STATUS_MARK = {
   'sem runs': ['gray', '○'],
 };
 
-// Saída de terminal: uma linha por repo com marca colorida, resumo no fim.
-function renderText(records, failing, args, c) {
-  const width = 60;
+// Ordem na tabela: o que precisa de atenção primeiro.
+const STATUS_ORDER = ['falha', 'erro', 'parcial', 'sem runs', 'ok'];
+
+function tildePath(file) {
+  const home = os.homedir();
+  const full = path.resolve(file);
+  return full.startsWith(home) ? `~${full.slice(home.length)}` : full;
+}
+
+function coverageCell(c, coverage) {
+  if (!coverage || !Number.isFinite(Number(coverage.lines))) return c.gray('sem cobertura'.padEnd(17));
+  const value = Math.round(Number(coverage.lines) * 10) / 10;
+  return `${bar(c, value, 10)} ${c.bold(`${value}%`.padStart(6))}`;
+}
+
+function workflowsCell(c, workflows) {
+  const list = workflows || [];
+  if (!list.length) return c.gray('sem execuções');
+  const failed = list.filter((w) => FAILURES.has(w.conclusion));
+  const ok = list.filter((w) => w.conclusion === 'success').length;
+  const head = `${c.green(`✔ ${ok}`)} ${(failed.length ? c.red : c.gray)(`✖ ${failed.length}`)}`;
+  return failed.length ? `${head}  ${c.red(failed.map((w) => w.name).join(', '))}` : head;
+}
+
+// Saída de terminal: tabela com situação, cobertura em barra e workflows, problemas primeiro.
+function renderText(records, failing, args, c, width = 60) {
   const ok = records.filter((r) => statusOf(r) === 'ok').length;
   const tally = `${c.white(`${records.length} repos`)} ${c.gray('·')} ${c.green(`${ok} ok`)} ${c.gray('·')} ${(failing ? c.red : c.gray)(`${failing} em falha`)}`;
-  const lines = [heading(c, failing ? 'red' : 'green', 'Frota', tally, width)];
-  for (const r of records) {
+  const nameWidth = Math.max(4, ...records.map((r) => r.repo.length));
+  const sorted = [...records].sort((a, b) => STATUS_ORDER.indexOf(statusOf(a)) - STATUS_ORDER.indexOf(statusOf(b)));
+  const lines = [
+    heading(c, failing ? 'red' : 'green', 'Frota', tally, width),
+    `     ${c.gray(`${'repo'.padEnd(nameWidth)}  ${'situação'.padEnd(9)} ${'cobertura'.padEnd(17)}  workflows`)}`,
+  ];
+  for (const r of sorted) {
     const st = statusOf(r);
     const [color, mark] = STATUS_MARK[st];
-    lines.push(
-      `   ${c[color](mark)} ${c[color](st.padEnd(9))} ${c.white(r.repo)}${r.gate ? '' : c.yellow('  (sem gate)')}`,
-    );
+    const slash = r.repo.indexOf('/');
+    const name = slash > 0 ? `${c.gray(r.repo.slice(0, slash + 1))}${c.white(r.repo.slice(slash + 1))}` : c.white(r.repo);
+    const extra = r.error ? c.red(r.error) : workflowsCell(c, r.workflows);
+    const gate = r.gate || r.error ? '' : c.yellow('  sem gate');
+    lines.push(`   ${c[color](mark)} ${padEnd(name, nameWidth)}  ${c[color](st.padEnd(9))} ${coverageCell(c, r.coverage)}  ${extra}${gate}`);
   }
-  lines.push('');
-  if (args.dashboard) lines.push(` ${c.gray('HTML:')} ${path.resolve(args.dashboard)}`);
-  lines.push(` ${c.gray(`${records.length} repos, ${failing} em falha. Histórico: ${args.history}`)}`);
+  lines.push('', ` ${c.gray('─'.repeat(width + 2))}`);
+  if (args.dashboard) lines.push(` ${c.cyan('HTML')}       ${tildePath(args.dashboard)}`);
+  if (args.catalogPath) lines.push(` ${c.cyan('catálogo')}   ${tildePath(args.catalogPath)}`);
+  lines.push(` ${c.cyan('histórico')}  ${tildePath(args.history)}`);
+  lines.push(` ${c.gray(`${records.length} repos, ${failing} em falha · dados do GitHub via gh, nada lido das pastas locais`)}`);
   return lines.join('\n');
 }
 
@@ -338,7 +375,8 @@ function main(argv, deps = {}) {
   let catalog;
   try {
     args = parseArgs(argv);
-    catalog = loadCatalog(resolveCatalog(args.catalog));
+    args.catalogPath = resolveCatalog(args.catalog);
+    catalog = loadCatalog(args.catalogPath);
   } catch (err) {
     const msg = err instanceof UsageError ? err.message : `erro: ${err.message}`;
     return { code: 2, out: msg };
@@ -357,7 +395,7 @@ function main(argv, deps = {}) {
         null,
         2,
       )
-    : renderText(records, failing, args, deps.palette || palette(false));
+    : renderText(records, failing, args, deps.palette || palette(false), deps.width || 60);
   return { code: args.strict && failing > 0 ? 1 : 0, out };
 }
 
@@ -365,6 +403,7 @@ module.exports = {
   defaultExec,
   collectRepo,
   countAlerts,
+  defaultDashboardPath,
   defaultHistoryPath,
   loadCatalog,
   main,
@@ -380,7 +419,7 @@ module.exports = {
 };
 
 if (require.main === module) {
-  const r = main(process.argv.slice(2), { palette: palette(colorEnabled()) });
+  const r = main(process.argv.slice(2), { palette: palette(colorEnabled()), width: uiWidth() });
   console.log(r.out);
   process.exitCode = r.code;
 }

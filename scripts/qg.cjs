@@ -162,7 +162,7 @@ const COMMANDS = {
     args: (cwd, extras) =>
       extras.includes('--dashboard')
         ? []
-        : ['--dashboard', path.join(cwd, '.quality-gate', 'reports', 'fleet.html'), '--open'],
+        : ['--dashboard', require('./fleet-github.cjs').defaultDashboardPath(), '--open'],
   },
   doctor: {
     script: 'doctor.cjs',

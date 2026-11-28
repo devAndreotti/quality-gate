@@ -291,8 +291,8 @@ test('main collects, writes history and dashboard, and honours --json and --stri
   const dash = path.join(dir, 'd.html');
   const text = main(['--catalog', catalog, '--history', history, '--dashboard', dash], { exec, now: NOW });
   assert.equal(text.code, 0);
-  assert.match(text.out, /falha +a/);
-  assert.match(text.out, /erro +b/);
+  assert.match(text.out, /✖ a +falha/);
+  assert.match(text.out, /✖ b +erro/);
   assert.match(text.out, /2 repos, 1 em falha/);
   assert.equal(readHistory(history).length, 2);
   assert.match(fs.readFileSync(dash, 'utf8'), /Quality Gate · frota/);
@@ -354,4 +354,13 @@ test('main writes the dashboard and opens it with --open', () => {
   assert.equal(r.code, 0);
   assert.ok(fs.existsSync(out));
   assert.deepEqual(opened, [path.resolve(out)]);
+});
+
+test('fleet HTML defaults to the user data dir, next to the history, never inside a repo', () => {
+  const { defaultDashboardPath, defaultHistoryPath } = require('./fleet-github.cjs');
+  const env = { XDG_DATA_HOME: path.join(os.tmpdir(), 'dados') };
+  assert.equal(path.dirname(defaultDashboardPath(env)), path.dirname(defaultHistoryPath(env)));
+  assert.equal(path.basename(defaultDashboardPath(env)), 'fleet.html');
+  const { resolve } = require('./qg.cjs');
+  assert.ok(!resolve(['fleet'], path.join(__dirname, '..'), os.tmpdir()).run.args[1].startsWith(os.tmpdir()));
 });

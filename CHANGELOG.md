@@ -8,7 +8,7 @@
 - `qg diff` defaults to the same base branch; an explicit `--base` wins.
 - Terminal output follows one visual language (menu, help, dashboard, doctor, fleet): width follows the terminal, one color per group, bars for coverage, a hotkey footer. `QG_WIDTH`, `NO_COLOR` and `QG_NERD=1` (Nerd Font icons) adjust it.
 - `qg doctor` audits the current project (`--root` = working directory) instead of the gate checkout it runs from.
-- `qg fleet` writes and opens `.quality-gate/reports/fleet.html`, accepts `owner/name` repos without a top-level owner, and falls back to `~/.config/quality-gate/fleet-github.json`. The project and fleet pages share one stylesheet.
+- `qg fleet` prints a table (problems first, coverage bars, failing workflows) and writes and opens `fleet.html` in the user data dir, next to the history, so it never lands in a repo. It accepts `owner/name` repos without a top-level owner, and falls back to `~/.config/quality-gate/fleet-github.json`. The project and fleet pages share one stylesheet.
 - Added `qg init` (Node, `scripts/init.cjs`): company-mode install and update without PowerShell. It installs only scripts, policy and the gate workflow, keeps a manifest, and refuses to overwrite project files it did not install.
 - The Node workflow detects the package manager from the lockfile (npm, pnpm, Yarn 1, Yarn 2+ via corepack) and reads `.nvmrc`. It also gains runner labels, push branches, a fork guard on self-hosted runners and an optional secret scan.
 - The Node workflow pins actions by SHA, including the SonarCloud quality gate action that was on `@master`. The default Node version is now 24 (it was 20, which is EOL).
