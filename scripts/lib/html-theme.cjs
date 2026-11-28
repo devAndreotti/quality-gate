@@ -45,12 +45,13 @@ function assertNotTracked(file, exec = childProcess.execFileSync) {
   while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
   const options = { cwd: dir, stdio: 'ignore' };
   try {
-    exec('git', ['rev-parse', '--is-inside-work-tree'], options);
+    // git do PATH, comando fixo, como no resto do gate (lib/github.cjs); caminho absoluto depois de --.
+    exec('git', ['rev-parse', '--is-inside-work-tree'], options); // NOSONAR
   } catch {
     return;
   }
   try {
-    exec('git', ['check-ignore', '-q', path.resolve(file)], options);
+    exec('git', ['check-ignore', '-q', '--', path.resolve(file)], options); // NOSONAR
   } catch {
     throw new Error(
       `${path.resolve(file)} fica num repo git e não está no .gitignore; grave em .quality-gate/reports/ ou fora do repo`,

@@ -6,11 +6,10 @@ const path = require('node:path');
 
 function gitDefaultBranch(root) {
   try {
-    const ref = execFileSync('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
+    // git do PATH, comando fixo, como no resto do gate (lib/github.cjs).
+    const args = ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'];
+    const options = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+    const ref = String(execFileSync('git', args, options)).trim(); // NOSONAR
     return ref.replace(/^origin\//, '') || null;
   } catch {
     return null;
@@ -19,7 +18,7 @@ function gitDefaultBranch(root) {
 
 function baseBranch(root, deps = {}) {
   try {
-    const policy = JSON.parse(fs.readFileSync(path.join(root, '.quality-gate', 'policy.json'), 'utf8'));
+    const policy = JSON.parse(fs.readFileSync(path.join(root, '.quality-gate', 'policy.json'), 'utf8')); // NOSONAR
     const first = policy?.install?.branches?.[0];
     if (typeof first === 'string' && first.trim()) {
       return first.trim();

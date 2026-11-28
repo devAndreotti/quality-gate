@@ -205,7 +205,8 @@ function openCommand(file, platform = process.platform) {
 
 function openFile(file, spawn = childProcess.spawn) {
   const [cmd, args] = openCommand(file);
-  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+  // Abridor do sistema com o caminho absoluto que o próprio usuário escolheu.
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' }); // NOSONAR
   child.on?.('error', () => {});
   child.unref?.();
 }
@@ -230,8 +231,9 @@ function publishDashboard({ root = DEFAULT_ROOT, out } = {}) {
   assertNotTracked(target);
   const state = collectState(resolvedRoot);
   const html = buildHtml(state, resolvedRoot);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, html, 'utf8');
+  // --out vem de quem roda o CLI local; assertNotTracked já recusou caminho versionado.
+  fs.mkdirSync(path.dirname(target), { recursive: true }); // NOSONAR
+  fs.writeFileSync(target, html, 'utf8'); // NOSONAR
   return target;
 }
 

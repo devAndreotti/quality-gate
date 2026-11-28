@@ -626,9 +626,14 @@ if (require.main === module) {
     process.exitCode =
       spawnSync(process.execPath, [where.delegate, ...argv], { stdio: 'inherit' }).status ?? 1;
   } else if (wantsMenu) {
-    runMenu().then((code) => {
-      process.exitCode = code;
-    });
+    runMenu()
+      .then((code) => {
+        process.exitCode = code;
+      })
+      .catch((err) => {
+        console.error(c.red(`✖ ${err.message}`));
+        process.exitCode = 1;
+      });
   } else {
     const r = main(argv);
     if (r.out !== undefined) {
