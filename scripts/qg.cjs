@@ -160,7 +160,7 @@ const COMMANDS = {
   fleet: {
     script: 'fleet-github.cjs',
     args: (cwd, extras) =>
-      extras.includes('--dashboard')
+      extras.includes('--dashboard') || extras[0] === 'open'
         ? []
         : ['--dashboard', require('./fleet-github.cjs').defaultDashboardPath(), '--open'],
   },
@@ -183,13 +183,74 @@ function version(root) {
   return 'desconhecida';
 }
 
-// Saída de um comando (git, gh) ou null se falhar.
-function git(cwd, cmd, args) {
+// Commit do gate gravado pelo init em .quality-gate/VERSION ("commit <sha>"), ou null.
+function installedCommit(root) {
   try {
-    return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const text = fs.readFileSync(path.join(root, '.quality-gate', 'VERSION'), 'utf8');
+    return text.match(/commit\s+([0-9a-f]{7,40})/)?.[1] || null;
   } catch {
     return null;
   }
+}
+
+// Saída de um comando (git, gh) ou null se falhar ou passar de 3 s (menu sem rede não trava).
+function git(cwd, cmd, args) {
+  try {
+    return execFileSync(cmd, args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+// Comandos que precisam do gate instalado no projeto.
+const NEEDS_PROJECT = new Set([
+  'menu',
+  'dashboard',
+  'html',
+  'pr',
+  'snapshot',
+  'coverage',
+  'diff',
+  'doctor',
+  'status',
+]);
+
+function samePath(a, b) {
+  const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  return norm(a) === norm(b);
+}
+
+// Decide qual cópia do gate roda. A do projeto ganha (é a que o CI usa); o checkout só instala.
+// Devolve { delegate, warn } para repassar ao projeto, { block } se faltar o gate, ou {}.
+// QG_USE_CHECKOUT=1 força o checkout (testar uma versão do gate antes de instalá-la).
+function locate(name, cwd, selfRoot, exec = git, env = process.env) {
+  if (name === 'init' || name === 'fleet' || env.QG_USE_CHECKOUT === '1') return {};
+  const top = exec(cwd, 'git', ['rev-parse', '--show-toplevel']);
+  const project = path.resolve(top || cwd);
+  if (samePath(project, selfRoot)) return {};
+  const installed =
+    fs.existsSync(path.join(project, 'scripts', 'qg.cjs')) &&
+    fs.existsSync(path.join(project, '.quality-gate', 'policy.json'));
+  if (installed) {
+    const mine = exec(selfRoot, 'git', ['rev-parse', 'HEAD']);
+    const theirs = installedCommit(project);
+    const stale = Boolean(mine && theirs && !mine.startsWith(theirs.slice(0, 7)));
+    const warn = stale
+      ? `a cópia do gate neste projeto (${theirs.slice(0, 7)}) é diferente do checkout (${mine.slice(0, 7)}); para atualizar: qg init`
+      : null;
+    return { delegate: path.join(project, 'scripts', 'qg.cjs'), warn };
+  }
+  if (NEEDS_PROJECT.has(name)) {
+    return {
+      block: `${path.basename(project)} não tem o quality gate instalado. Para instalar, rode de dentro dele: qg init`,
+    };
+  }
+  return {};
 }
 
 // Projeto, branch e base para o cabeçalho.
@@ -207,7 +268,9 @@ function projectInfo(cwd) {
 function header(c, root, info, opts = {}) {
   const width = opts.width || 60;
   const title = `${c.bold(c.cyan('◈ Quality Gate'))}${opts.subtitle ? c.gray(` · ${opts.subtitle}`) : ''}`;
-  const lines = [spread(title, c.gray(`v${version(root).slice(0, 7)}`), width - 2)];
+  const commit = installedCommit(root);
+  const tag = `v${version(root).slice(0, 7)}${commit ? ` · ${commit.slice(0, 7)}` : ''}`;
+  const lines = [spread(title, c.gray(tag), width - 2)];
   if (info?.project) {
     const where = info.branch
       ? ` ${c.gray('·')} ${c.green(info.branch)} ${c.gray('→')} ${c.yellow(info.base)}`
@@ -243,21 +306,128 @@ function renderHelp(c, root, info, width = 60) {
   lines.push(
     `   ${c.green('qg <comando> [args]')}   ${c.gray('roda direto; argumentos extras passam adiante')}`,
   );
+  lines.push(`   ${c.green('qg help <comando>')}     ${c.gray('detalhes e exemplos de um comando')}`);
   lines.push(`   ${c.green('qg version')}            ${c.gray('versão instalada')}`);
-  lines.push(`   ${c.gray('ex.: qg secrets --all · qg diff --base origin/main · qg html')}`);
+  lines.push(`   ${c.gray('saída: 0 ok · 1 o gate reprovou · 2 uso errado ou gate não instalado')}`);
   return lines.join('\n');
 }
 
 const HELP = renderHelp(palette(false), path.resolve(__dirname, '..'));
 
+// Detalhes de cada comando para `qg help <comando>`: o que lê, o que grava e exemplos.
+const DETAILS = {
+  pr: [
+    'Roda a validação local do PR: install, lint, testes, build, ratchet e segredos.',
+    'grava .quality-gate/reports/local-validation.json',
+    ['qg pr'],
+  ],
+  coverage: [
+    'Compara cobertura e tamanho de arquivo com scripts/baseline.json.',
+    'lê coverage/ (rode os testes com coverage antes)',
+    ['qg coverage', 'qg coverage update   # aceita os números atuais como novo baseline'],
+  ],
+  diff: [
+    'Cobertura só das linhas que mudaram, contra a branch base (policy.install.branches[0]).',
+    'lê coverage/lcov.info e o git diff',
+    ['qg diff', 'qg diff --base origin/main'],
+  ],
+  secrets: [
+    'Procura chaves, tokens e senhas.',
+    'lê os arquivos do repo (ou o diff, ou o histórico)',
+    ['qg secrets --all', 'qg secrets --diff', 'qg secrets --history'],
+  ],
+  commits: ['Valida as mensagens de commit no padrão Conventional Commits.', 'lê o git log', ['qg commits']],
+  dashboard: [
+    'Painel ao vivo no terminal: ratchet, CI da branch base e PR. Teclas: r atualiza, h abre o HTML, q sai.',
+    'lê coverage/, o snapshot do PR e o GitHub (gh)',
+    ['qg dashboard'],
+  ],
+  html: [
+    'Gera o painel em HTML e abre no navegador.',
+    'grava .quality-gate/reports/dashboard.html (ignorado pelo git)',
+    ['qg html'],
+  ],
+  snapshot: [
+    'Estado do PR desta branch: CI, revisões e bloqueios. O painel lê esse arquivo.',
+    'grava .quality-gate/reports/pr-snapshot.json',
+    ['qg snapshot', 'qg snapshot --pr 5'],
+  ],
+  status: [
+    'Cobertura, code scanning e Dependabot do repo no GitHub.',
+    'lê o GitHub (gh)',
+    ['qg status', 'qg status --json'],
+  ],
+  doctor: [
+    'Confere se a instalação do gate neste projeto está completa.',
+    'lê scripts/, .quality-gate/ e o workflow',
+    ['qg doctor', 'qg doctor --json'],
+  ],
+  fleet: [
+    'Estado de vários repos: tabela no terminal e página HTML fora de qualquer repo.',
+    'lê ~/.config/quality-gate/fleet-github.json; grava ~/.local/share/quality-gate/',
+    ['qg fleet', 'qg fleet open   # reabre o HTML sem consultar o GitHub'],
+  ],
+  init: [
+    'Instala ou atualiza o gate num projeto (modo company). Rode do checkout do gate, de dentro do projeto.',
+    'grava scripts/, .quality-gate/, o workflow e o script "qg" do package.json',
+    ['node <checkout-do-gate>/scripts/qg.cjs init --branches dev,main'],
+  ],
+};
+
+function renderCommandHelp(c, name) {
+  const [what, io, examples] = DETAILS[name];
+  const item = GROUPS.flatMap((group) => group.items).find((entry) => entry.name === name);
+  return [
+    ` ${c.cyan('◈')} ${c.bold(c.white(`qg ${name}`))}${item ? c.gray(`  ·  ${item.title}`) : ''}`,
+    `   ${what}`,
+    `   ${c.gray(io)}`,
+    '',
+    ...examples.map((example) => `   ${c.green(example)}`),
+  ].join('\n');
+}
+
+// Distância de edição, para sugerir o comando certo num erro de digitação.
+function distance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let previous = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const current = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1));
+      previous = current;
+    }
+  }
+  return row[b.length];
+}
+
+function suggest(name) {
+  const best = Object.keys(COMMANDS)
+    .map((command) => [command, distance(name, command)])
+    .sort((x, y) => x[1] - y[1])[0];
+  return best && best[1] <= 2 ? best[0] : null;
+}
+
 // Decide o que fazer sem executar nada: { code, out } ou { run: {script, args} }.
 function resolve(argv, root, cwd = process.cwd()) {
   const [name, ...rest] = argv;
+  if ((name === 'help' || name === '--help' || name === '-h') && rest[0]) {
+    if (DETAILS[rest[0]]) return { code: 0, out: renderCommandHelp(palette(false), rest[0]) };
+    return { code: 2, out: `comando desconhecido: ${rest[0]}; veja qg help` };
+  }
   if (!name || name === 'help' || name === '--help' || name === '-h') return { code: 0, out: HELP };
   if (name === 'version' || name === '--version') return { code: 0, out: version(root) };
   if (name === 'menu') return { code: 2, out: 'o menu precisa de um terminal interativo; veja qg help' };
   const cmd = COMMANDS[name];
-  if (!cmd) return { code: 2, out: `comando desconhecido: ${name}\n\n${HELP}` };
+  if (!cmd) {
+    const hint = suggest(name);
+    return {
+      code: 2,
+      out: hint
+        ? `comando desconhecido: ${name}. Você quis dizer qg ${hint}?`
+        : `comando desconhecido: ${name}\n\n${HELP}`,
+    };
+  }
   const defaults = typeof cmd.args === 'function' ? cmd.args(cwd, rest) : cmd.args;
   return { run: { script: path.join(root, 'scripts', cmd.script), args: [...defaults, ...rest] } };
 }
@@ -421,23 +591,43 @@ module.exports = {
   readKey,
   renderHelp,
   renderMenu,
+  DETAILS,
+  distance,
+  installedCommit,
+  locate,
+  renderCommandHelp,
   resolve,
   runMenu,
+  suggest,
 };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
   const interactive = process.stdin.isTTY && process.stdout.isTTY;
-  if (interactive && (argv.length === 0 || argv[0] === 'menu')) {
+  const wantsMenu = interactive && (argv.length === 0 || argv[0] === 'menu');
+  const isHelp = argv.length === 0 || ['help', '--help', '-h'].includes(argv[0]);
+  const where =
+    isHelp && !wantsMenu
+      ? {}
+      : locate(wantsMenu ? 'menu' : argv[0], process.cwd(), path.resolve(__dirname, '..'));
+  const c = palette(colorEnabled());
+  if (where.warn) console.error(c.yellow(`▲ ${where.warn}`));
+  if (where.block) {
+    console.error(c.red(`✖ ${where.block}`));
+    process.exitCode = 2;
+  } else if (where.delegate) {
+    process.exitCode =
+      spawnSync(process.execPath, [where.delegate, ...argv], { stdio: 'inherit' }).status ?? 1;
+  } else if (wantsMenu) {
     runMenu().then((code) => {
       process.exitCode = code;
     });
   } else {
     const r = main(argv);
     if (r.out !== undefined) {
-      const c = palette(colorEnabled());
+      const detail = isHelp && DETAILS[argv[1]];
       const colored = renderHelp(c, path.resolve(__dirname, '..'), projectInfo(process.cwd()), uiWidth());
-      console.log(r.out.replace(HELP, colored));
+      console.log(detail ? renderCommandHelp(c, argv[1]) : r.out.replace(HELP, colored));
     }
     process.exitCode = r.code;
   }

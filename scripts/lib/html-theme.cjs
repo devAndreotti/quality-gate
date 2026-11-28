@@ -34,4 +34,28 @@ const PAGE_CSS = `  :root { color-scheme: dark light; --bg: #0d1117; --panel: #1
   footer { color: var(--muted); font-size: .85em; text-align: center; }
 `;
 
-module.exports = { PAGE_CSS };
+const childProcess = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+// Recusa gravar HTML dentro de um repo git num caminho que o git não ignora: o painel
+// mostra estado local (e a frota, outros repos) e não pode acabar num commit.
+function assertNotTracked(file, exec = childProcess.execFileSync) {
+  let dir = path.dirname(path.resolve(file));
+  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  const options = { cwd: dir, stdio: 'ignore' };
+  try {
+    exec('git', ['rev-parse', '--is-inside-work-tree'], options);
+  } catch {
+    return;
+  }
+  try {
+    exec('git', ['check-ignore', '-q', path.resolve(file)], options);
+  } catch {
+    throw new Error(
+      `${path.resolve(file)} fica num repo git e não está no .gitignore; grave em .quality-gate/reports/ ou fora do repo`,
+    );
+  }
+}
+
+module.exports = { PAGE_CSS, assertNotTracked };

@@ -13,7 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { openFile } = require('./dashboard-publish.cjs');
 const { bar, colorEnabled, heading, padEnd, palette, uiWidth } = require('./lib/console-ui.cjs');
-const { PAGE_CSS } = require('./lib/html-theme.cjs');
+const { PAGE_CSS, assertNotTracked } = require('./lib/html-theme.cjs');
 
 const DEFAULT_CATALOG = '.quality-gate/fleet-github.json';
 const DEFAULT_IGNORE = ['Dependabot Updates'];
@@ -237,7 +237,9 @@ function renderText(records, failing, args, c, width = 60) {
   const ok = records.filter((r) => statusOf(r) === 'ok').length;
   const tally = `${c.white(`${records.length} repos`)} ${c.gray('·')} ${c.green(`${ok} ok`)} ${c.gray('·')} ${(failing ? c.red : c.gray)(`${failing} em falha`)}`;
   const nameWidth = Math.max(4, ...records.map((r) => r.repo.length));
-  const sorted = [...records].sort((a, b) => STATUS_ORDER.indexOf(statusOf(a)) - STATUS_ORDER.indexOf(statusOf(b)));
+  const sorted = [...records].sort(
+    (a, b) => STATUS_ORDER.indexOf(statusOf(a)) - STATUS_ORDER.indexOf(statusOf(b)),
+  );
   const lines = [
     heading(c, failing ? 'red' : 'green', 'Frota', tally, width),
     `     ${c.gray(`${'repo'.padEnd(nameWidth)}  ${'situação'.padEnd(9)} ${'cobertura'.padEnd(17)}  workflows`)}`,
@@ -246,16 +248,23 @@ function renderText(records, failing, args, c, width = 60) {
     const st = statusOf(r);
     const [color, mark] = STATUS_MARK[st];
     const slash = r.repo.indexOf('/');
-    const name = slash > 0 ? `${c.gray(r.repo.slice(0, slash + 1))}${c.white(r.repo.slice(slash + 1))}` : c.white(r.repo);
+    const name =
+      slash > 0
+        ? `${c.gray(r.repo.slice(0, slash + 1))}${c.white(r.repo.slice(slash + 1))}`
+        : c.white(r.repo);
     const extra = r.error ? c.red(r.error) : workflowsCell(c, r.workflows);
     const gate = r.gate || r.error ? '' : c.yellow('  sem gate');
-    lines.push(`   ${c[color](mark)} ${padEnd(name, nameWidth)}  ${c[color](st.padEnd(9))} ${coverageCell(c, r.coverage)}  ${extra}${gate}`);
+    lines.push(
+      `   ${c[color](mark)} ${padEnd(name, nameWidth)}  ${c[color](st.padEnd(9))} ${coverageCell(c, r.coverage)}  ${extra}${gate}`,
+    );
   }
   lines.push('', ` ${c.gray('─'.repeat(width + 2))}`);
   if (args.dashboard) lines.push(` ${c.cyan('HTML')}       ${tildePath(args.dashboard)}`);
   if (args.catalogPath) lines.push(` ${c.cyan('catálogo')}   ${tildePath(args.catalogPath)}`);
   lines.push(` ${c.cyan('histórico')}  ${tildePath(args.history)}`);
-  lines.push(` ${c.gray(`${records.length} repos, ${failing} em falha · dados do GitHub via gh, nada lido das pastas locais`)}`);
+  lines.push(
+    ` ${c.gray(`${records.length} repos, ${failing} em falha · dados do GitHub via gh, nada lido das pastas locais`)}`,
+  );
   return lines.join('\n');
 }
 
@@ -373,6 +382,13 @@ function main(argv, deps = {}) {
   const now = deps.now || new Date();
   let args;
   let catalog;
+  // `open`: reabre a última página gerada, sem consultar o GitHub.
+  if (argv[0] === 'open') {
+    const file = argv[1] || defaultDashboardPath();
+    if (!fs.existsSync(file)) return { code: 2, out: `${file} ainda não existe; rode qg fleet antes` };
+    (deps.open || openFile)(path.resolve(file));
+    return { code: 0, out: file };
+  }
   try {
     args = parseArgs(argv);
     args.catalogPath = resolveCatalog(args.catalog);
@@ -384,6 +400,7 @@ function main(argv, deps = {}) {
   const records = catalog.repos.map((entry) => collectRepo(catalog.owner, entry, catalog.ignore, exec, now));
   appendHistory(args.history, records);
   if (args.dashboard) {
+    assertNotTracked(args.dashboard);
     fs.mkdirSync(path.dirname(path.resolve(args.dashboard)), { recursive: true });
     fs.writeFileSync(args.dashboard, renderHtml(records, now), 'utf8');
     if (args.open) (deps.open || openFile)(path.resolve(args.dashboard));

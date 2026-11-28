@@ -5,7 +5,7 @@
  * scripts/dashboard.cjs não tem modo --json nem de exportação; só renderiza no
  * terminal em loop. Por isso este script usa o mesmo coletor (collectState
  * exportado por dashboard.cjs) e escreve um HTML autocontido em
- * `dashboard/index.html`. Caminhos absolutos da máquina são removidos do
+ * `.quality-gate/reports/dashboard.html` (ignorado pelo git; recusa caminho versionado). Caminhos absolutos da máquina são removidos do
  * conteúdo antes de gravar, para o artefato poder ser publicado.
  *
  * Uso: node scripts/dashboard-publish.cjs [--root <repo>] [--out <arquivo.html>] [--open]
@@ -15,9 +15,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { collectState, parseRepoSlug } = require('./dashboard.cjs');
-const { PAGE_CSS } = require('./lib/html-theme.cjs');
+const { PAGE_CSS, assertNotTracked } = require('./lib/html-theme.cjs');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
+const REPORT_PATH = path.join('.quality-gate', 'reports', 'dashboard.html');
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -218,14 +219,15 @@ function parseArgs(argv) {
     else if (arg === '--open') opts.open = true;
     else throw new Error(`argumento desconhecido: ${arg}`);
   }
-  opts.out = opts.out || path.join(opts.root, 'dashboard', 'index.html');
+  opts.out = opts.out || path.join(opts.root, REPORT_PATH);
   return opts;
 }
 
 /** @param {{ root?: string, out?: string }} [options] */
 function publishDashboard({ root = DEFAULT_ROOT, out } = {}) {
   const resolvedRoot = path.resolve(root);
-  const target = out ? path.resolve(out) : path.join(resolvedRoot, 'dashboard', 'index.html');
+  const target = out ? path.resolve(out) : path.join(resolvedRoot, REPORT_PATH);
+  assertNotTracked(target);
   const state = collectState(resolvedRoot);
   const html = buildHtml(state, resolvedRoot);
   fs.mkdirSync(path.dirname(target), { recursive: true });

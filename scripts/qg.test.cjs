@@ -203,3 +203,39 @@ test('renderMenu shows the status line and the last command result; help lists i
   assert.match(renderMenu(c, ROOT, info, 0, { last: { name: 'pr', code: 2 } }), /último: pr ✖ 2/);
   assert.match(renderHelp(c, ROOT, info, 80), /\[ i \] init/);
 });
+
+test('qg help <comando> details a command; unknown names get a typo suggestion', () => {
+  assert.match(resolve(['help', 'diff'], ROOT).out, /qg diff --base origin\/main/);
+  assert.equal(resolve(['help', 'nada'], ROOT).code, 2);
+  const typo = resolve(['docter'], ROOT);
+  assert.equal(typo.code, 2);
+  assert.match(typo.out, /Você quis dizer qg doctor\?/);
+  const { suggest } = require('./qg.cjs');
+  assert.equal(suggest('xyzzyq'), null);
+  const { DETAILS } = require('./qg.cjs');
+  for (const name of Object.keys(COMMANDS)) assert.ok(DETAILS[name], `ajuda de ${name}`);
+});
+
+test('locate prefers the project copy, warns when stale, blocks without the gate', () => {
+  const { locate } = require('./qg.cjs');
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-loc-'));
+  const exec = (cwd, cmd, args) => (args[0] === 'rev-parse' && args[1] === 'HEAD' ? 'bbbbbbbcafe' : project);
+  assert.match(locate('coverage', project, ROOT, exec, {}).block, /não tem o quality gate instalado/);
+  assert.deepEqual(locate('secrets', project, ROOT, exec, {}), {});
+  assert.deepEqual(locate('init', project, ROOT, exec, {}), {});
+  fs.mkdirSync(path.join(project, 'scripts'));
+  fs.mkdirSync(path.join(project, '.quality-gate'));
+  fs.writeFileSync(path.join(project, 'scripts', 'qg.cjs'), '');
+  fs.writeFileSync(path.join(project, '.quality-gate', 'policy.json'), '{}');
+  fs.writeFileSync(path.join(project, '.quality-gate', 'VERSION'), '1.0.0\ncommit aaaaaaa\n');
+  const stale = locate('coverage', project, ROOT, exec, {});
+  assert.equal(stale.delegate, path.join(project, 'scripts', 'qg.cjs'));
+  assert.match(stale.warn, /aaaaaaa.*bbbbbbb/);
+  fs.writeFileSync(path.join(project, '.quality-gate', 'VERSION'), '1.0.0\ncommit bbbbbbb\n');
+  assert.equal(locate('coverage', project, ROOT, exec, {}).warn, null);
+  assert.deepEqual(locate('coverage', project, ROOT, exec, { QG_USE_CHECKOUT: '1' }), {});
+  assert.deepEqual(
+    locate('coverage', ROOT, ROOT, () => ROOT, {}),
+    {},
+  );
+});

@@ -18,7 +18,7 @@ function makeTempRoot(t) {
 test('publishDashboard cria dashboard/index.html dentro da raiz temporária', (t) => {
   const root = makeTempRoot(t);
   const target = publishDashboard({ root });
-  assert.equal(target, path.join(root, 'dashboard', 'index.html'));
+  assert.equal(target, path.join(root, '.quality-gate', 'reports', 'dashboard.html'));
   assert.ok(fs.existsSync(target), 'arquivo HTML deve existir');
 });
 

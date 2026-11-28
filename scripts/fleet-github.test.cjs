@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -363,4 +364,24 @@ test('fleet HTML defaults to the user data dir, next to the history, never insid
   assert.equal(path.basename(defaultDashboardPath(env)), 'fleet.html');
   const { resolve } = require('./qg.cjs');
   assert.ok(!resolve(['fleet'], path.join(__dirname, '..'), os.tmpdir()).run.args[1].startsWith(os.tmpdir()));
+});
+
+test('fleet open reopens the last page without querying GitHub', () => {
+  const opened = [];
+  const exec = () => assert.fail('não consulta o GitHub');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qg-open-')), 'fleet.html');
+  assert.equal(main(['open', file], { exec, open: (f) => opened.push(f) }).code, 2);
+  fs.writeFileSync(file, '<html>');
+  assert.equal(main(['open', file], { exec, open: (f) => opened.push(f) }).code, 0);
+  assert.deepEqual(opened, [path.resolve(file)]);
+});
+
+test('assertNotTracked refuses HTML inside a repo unless the path is git-ignored', () => {
+  const { assertNotTracked } = require('./lib/html-theme.cjs');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-track-'));
+  childProcess.execFileSync('git', ['init', '-q', repo]);
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'reports/\n');
+  assert.throws(() => assertNotTracked(path.join(repo, 'dashboard', 'index.html')), /não está no .gitignore/);
+  assert.doesNotThrow(() => assertNotTracked(path.join(repo, 'reports', 'x.html')));
+  assert.doesNotThrow(() => assertNotTracked(path.join(os.tmpdir(), 'qg-fora', 'x.html')));
 });
