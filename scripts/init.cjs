@@ -255,7 +255,9 @@ function ensureCopilotBlock(templateRoot, projectRoot, dryRun) {
     fs.writeFileSync(file, next);
   }
   if (current === null) return `cria ${COPILOT_FILE} com o bloco do gate`;
-  return `${COPILOT_FILE}: atualiza só o bloco do gate`;
+  return current.includes(BLOCK_START)
+    ? `${COPILOT_FILE}: atualiza só o bloco do gate`
+    : `${COPILOT_FILE}: acrescenta o bloco do gate no fim`;
 }
 
 // manifest: o que o gate considera seu (files mais o mantido de instalação anterior).
