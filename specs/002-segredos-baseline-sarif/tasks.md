@@ -10,7 +10,7 @@ description: "Tasks da frente 002"
 
 ## Phase 1: US2 - qg:allow (P1)
 
-- [X] T001 [US2] Teste: `// qg:allow fixture` suprime; `qg:allow` em outra linha ou dentro de string não suprime (`scripts/secret-scan.test.cjs`)
+- [X] T001 [US2] Teste: `// qg:allow fixture` suprime; `qg:allow` em outra linha ou dentro de string não suprime (`scripts/secret-scan-baseline.test.cjs`)
 - [X] T002 [US2] Implementar `ALLOW_PATTERN` em `scanText` (`scripts/secret-scan.cjs`)
 
 ## Phase 2: US1 - Baseline (P1)
