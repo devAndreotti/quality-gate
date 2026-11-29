@@ -130,7 +130,7 @@ npm run qg -- doctor  # ou: yarn qg doctor / node scripts/qg.cjs doctor
 
 | Modo | Comando | O que instala |
 |---|---|---|
-| company (padrão) | `qg init` | `scripts/`, `.quality-gate/`, o workflow do gate e o script `qg` no `package.json`. Sem Sonar, sem workflows extras, sem FUNDING/dependabot/`.codex`, sem chamada ao GitHub |
+| company (padrão) | `qg init` | `scripts/`, `.quality-gate/`, o workflow do gate, o `quality-extras.yml` (Node: lint e duplicação no código novo, dependências novas no lockfile, mutação incremental se houver config do Stryker) e o script `qg` no `package.json`. Sem Sonar, sem workflows extras, sem FUNDING/dependabot/`.codex`, sem chamada ao GitHub |
 | personal | `qg init --mode personal` | O mesmo, mais `.github/` (CodeQL, Semgrep, Scorecard, secret scan, extras; sem `FUNDING.yml`), `.codex/` (skill babysit-pr), `VERSION` e `CHANGELOG.md` se faltarem, e o `setup.js` (ruleset de PR e branch protection) quando há token do GitHub |
 
 Opções do `qg init` (de [`scripts/init.cjs`](./scripts/init.cjs)):

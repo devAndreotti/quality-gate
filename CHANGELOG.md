@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `qg init` (company and personal) generates `.github/workflows/quality-extras.yml` for Node projects from the template: lint and duplication on new code (PR only, `ci.newCodeFindings`), new lockfile dependencies (advisory, `package-lock.json` only) and incremental mutation when the project has a Stryker config (otherwise a green job with one summary line). It uses the project's package manager, branches, runner and Node version, and has no Pages job. Personal mode no longer copies the gate's own `quality-extras.yml`.
 - `qg init` never creates `.github/FUNDING.yml` in any mode: the gate's own file is not copied and `bootstrap.funding` is disabled in both modes, so `setup.js`/`bootstrap-repo` do not create it either. `doctor` no longer requires it.
 - `qg` without arguments opens an interactive menu (arrows or hotkeys). The help is grouped and colored (honors `NO_COLOR` and `FORCE_COLOR`).
 - Added `qg html` (HTML dashboard in `.quality-gate/reports/`, opened in the browser) and `qg snapshot` (PR state of the current branch, read by the dashboard).

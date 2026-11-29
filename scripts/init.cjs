@@ -7,10 +7,11 @@
 //                         [--skip-baseline] [--force] [--dry-run] [--json]
 //   personal: [--sonar] [--sonar-org ORG] [--repo owner/repo] [--skip-github] [--skip-codex]
 //
-// company (padrão): copia scripts/ e .quality-gate/ e gera só o workflow do gate. Sem Sonar, sem
+// company (padrão): copia scripts/ e .quality-gate/ e gera o workflow do gate e o dos extras (código
+// novo, dependências novas, mutação incremental; no Node). Sem Sonar, sem
 // outros workflows, sem dependabot/.codex e sem chamada ao GitHub.
 // personal: o que o antigo QualityGate.ps1 -Init fazia (inventário no plan.md da spec 005):
-// também .github/ (workflows extras), .codex/, VERSION e CHANGELOG.md se ausentes, Sonar só com
+// também .github/ (CodeQL, Semgrep e afins), .codex/, VERSION e CHANGELOG.md se ausentes, Sonar só com
 // --sonar e o setup.js (ruleset, branch protection) quando houver token do GitHub.
 // Nenhum modo cria .github/FUNDING.yml: o do gate é do repo dele, e o bootstrap.funding sai desligado.
 // Nenhum modo commita. Scripts experimentais (lib/catalog.cjs) só com --with-experimental.
@@ -37,7 +38,7 @@ const SKIP = [
   /^scripts\/.*\.example\.json$/,
   /^\.quality-gate\/(policy\.json|state\.json)$/,
   /^\.quality-gate\/reports\//,
-  /^\.github\/workflows\/quality-gate\.yml$/, // gerado pelo configure-project
+  /^\.github\/workflows\/quality-(gate|extras)\.yml$/, // gerados pelo configure-project
   /^\.github\/FUNDING\.yml$/, // link de doação do próprio gate, nunca vai para projeto
 ];
 const GITIGNORE_ENTRIES = ['.quality-gate/state.json', '.quality-gate/reports/'];
