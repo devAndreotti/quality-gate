@@ -58,7 +58,7 @@ function setup(catalog) {
 function run(env, args) {
   return childProcess.spawnSync(process.execPath, [SCRIPT, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${env.bin}${path.delimiter}${process.env.PATH}` },
+    env: { ...process.env, QG_SCORECARD: '0', PATH: `${env.bin}${path.delimiter}${process.env.PATH}` },
   });
 }
 
