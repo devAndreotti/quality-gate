@@ -13,6 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { openFile } = require('./dashboard-publish.cjs');
 const { bar, colorEnabled, heading, padEnd, palette, uiWidth } = require('./lib/console-ui.cjs');
+const { ghInvocation } = require('./lib/github.cjs');
 const { PAGE_CSS, assertNotTracked } = require('./lib/html-theme.cjs');
 const { collectQueue, queueMessage } = require('./lib/queue-alert.cjs');
 
@@ -431,12 +432,6 @@ function parseArgs(argv) {
 
 // QG_GH: caminho do gh (fora do PATH, ou um gh falso em teste). Script .js/.cjs/.mjs roda com o
 // node atual, porque no Windows o execFile sem shell só executa .exe/.com.
-function ghInvocation(file, args, env = process.env) {
-  if (file !== 'gh' || !env.QG_GH) return { file, args };
-  if (/\.[cm]?js$/.test(env.QG_GH)) return { file: process.execPath, args: [env.QG_GH, ...args] };
-  return { file: env.QG_GH, args };
-}
-
 function defaultExec(file, args) {
   const call = ghInvocation(file, args);
   return childProcess
