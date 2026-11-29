@@ -3,10 +3,11 @@
 //
 // Uso (CI, em PR):  node scripts/new-code-findings.cjs --base origin/main [--json] [--strict]
 //
-// Advisory por padrão: lista os achados novos e sai com 0.
-// --strict: sai com 1 se houver achado novo.
+// Modo em .quality-gate/policy.json -> ci.newCodeFindings: "advisory" (padrão) ou "block".
+// advisory: lista os achados novos e sai com 0. block (ou --strict): sai com 1 se houver achado novo.
 // Erro de uso, de git ou do eslint: sai com 2. Falha do eslint nunca vira "zero achados".
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -16,6 +17,7 @@ const DEFAULT_BASE = 'origin/main';
 const JS_FILE_PATTERN = /\.(?:c|m)?js$/;
 const EXCLUDED_PATH_PATTERN = /(?:^|\/)(?:node_modules|coverage|\.semgrep)\//;
 const MAX_BUFFER = 64 * 1024 * 1024;
+const NEW_CODE_MODES = ['advisory', 'block'];
 
 class UsageError extends Error {}
 
@@ -39,6 +41,30 @@ function parseArgs(argv) {
     }
   }
   return args;
+}
+
+// Lê ci.newCodeFindings da policy do projeto. Sem policy ou sem a chave: advisory.
+// Valor inválido ou JSON quebrado viram exceção (exit 2): config errada nunca vira "advisory".
+function readNewCodeMode(root, { readFile = fs.readFileSync } = {}) {
+  const policyPath = path.join(root, '.quality-gate', 'policy.json');
+  let text;
+  try {
+    text = readFile(policyPath, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return 'advisory';
+    throw err;
+  }
+  let policy;
+  try {
+    policy = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`.quality-gate/policy.json inválida: ${err.message}`, { cause: err });
+  }
+  const mode = policy?.ci?.newCodeFindings ?? 'advisory';
+  if (!NEW_CODE_MODES.includes(mode)) {
+    throw new Error(`ci.newCodeFindings precisa ser "advisory" ou "block" (veio ${JSON.stringify(mode)})`);
+  }
+  return mode;
 }
 
 function selectJsFiles(names) {
@@ -132,7 +158,7 @@ function collectNewCodeFindings({ root = process.cwd(), base = DEFAULT_BASE, spa
   return { base, analyzedFiles: jsFiles, ...filterFindingsToAddedLines(results, addedLines, { root }) };
 }
 
-function formatText(report, { base, strict }) {
+function formatText(report, { base, block }) {
   const lines = [`Achados novos (linhas adicionadas contra ${base}): ${report.findings.length}`];
   for (const f of report.findings) {
     lines.push(`  ${f.file}:${f.line}:${f.column} [${f.ruleId ?? 'fatal'}] ${f.message}`);
@@ -143,8 +169,10 @@ function formatText(report, { base, strict }) {
   for (const file of report.notAnalyzedFiles) {
     lines.push(`Não analisado (fora da config do ESLint): ${file}`);
   }
-  if (report.findings.length > 0 && !strict) {
-    lines.push('Modo advisory: não bloqueia o PR (use --strict para sair com 1).');
+  if (report.findings.length > 0 && !block) {
+    lines.push(
+      'Modo advisory: não bloqueia o PR (ci.newCodeFindings: "block" na policy, ou --strict, sai com 1).',
+    );
   }
   return lines.join('\n');
 }
@@ -153,18 +181,21 @@ function runCli(argv, io = {}) {
   const {
     spawn = spawnSync,
     root = process.cwd(),
+    readFile,
     stdout = (text) => console.log(text),
     stderr = (text) => console.error(text),
   } = io;
 
   try {
     const args = parseArgs(argv);
+    const mode = args.strict ? 'block' : readNewCodeMode(root, { readFile });
+    const block = mode === 'block';
     const report = collectNewCodeFindings({ root, base: args.base, spawn });
-    const exitCode = args.strict && report.findings.length > 0 ? 1 : 0;
+    const exitCode = block && report.findings.length > 0 ? 1 : 0;
     stdout(
       args.json
-        ? JSON.stringify({ ...report, strict: args.strict, exitCode }, null, 2)
-        : formatText(report, args),
+        ? JSON.stringify({ ...report, mode, strict: args.strict, exitCode }, null, 2)
+        : formatText(report, { base: args.base, block }),
     );
     return exitCode;
   } catch (err) {
@@ -183,9 +214,14 @@ module.exports = {
   collectNewCodeFindings,
   filterFindingsToAddedLines,
   formatText,
+  gitOutput,
+  MAX_BUFFER,
+  NEW_CODE_MODES,
   parseArgs,
+  readNewCodeMode,
   runCli,
   runEslint,
   selectJsFiles,
+  toRepoPath,
   UsageError,
 };
