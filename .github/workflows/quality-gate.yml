@@ -125,6 +125,11 @@ jobs:
     name: Tests & ratchet
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # security-events: upload do SARIF do ratchet para o code scanning.
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -159,9 +164,18 @@ jobs:
       # Ratchet: compara métricas com baseline.json commitado.
       # Falha se linhas, statements, functions ou branches regrediram.
       - name: Ratchet — quality gate
-        run: node scripts/quality-gate.js check
+        run: node scripts/quality-gate.js check --sarif .quality-gate/reports/ratchet.sarif
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Repo sem code scanning (ou PR de fork, token só leitura): o upload falha e não reprova o job.
+      - name: Upload SARIF do ratchet (code scanning)
+        if: always() && hashFiles('.quality-gate/reports/ratchet.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: .quality-gate/reports/ratchet.sarif
+          category: qg-ratchet
 
       - name: Upload coverage (agente babysit lê daqui)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

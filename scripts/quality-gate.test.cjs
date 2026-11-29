@@ -9,6 +9,7 @@ const {
   filterGitStatusEntries,
   isPathAllowedByPattern,
   parseArgs,
+  ratchetSarif,
   renderWorkflowAnnotations,
   runQualityGate,
 } = require('./quality-gate.js');
@@ -422,4 +423,54 @@ test('QG-5: report without coverage returns a warning and does not throw', () =>
   assert.equal(result.status, 'warning');
   assert.match(result.warning, /coverage/);
   assert.throws(() => runQualityGate({ root: project, command: 'check' }), /coverage nao encontrado/);
+});
+
+// Frente 002 (US3): SARIF do ratchet.
+test('parseArgs lê --sarif sem confundir o arquivo com o comando', () => {
+  assert.deepEqual(
+    [parseArgs(['--sarif', 'r.sarif']).command, parseArgs(['--sarif', 'r.sarif']).sarif],
+    ['check', 'r.sarif'],
+  );
+  assert.equal(parseArgs(['check', '--sarif=x.sarif']).sarif, 'x.sarif');
+});
+
+test('ratchetSarif gera um result por métrica regredida, em scripts/baseline.json', () => {
+  const log = ratchetSarif([
+    { group: 'coverage', metric: 'lines', baseline: 90, current: 80 },
+    { group: 'lint', metric: 'errors', baseline: 0, current: 2, message: 'lint subiu' },
+  ]);
+  const run = log.runs[0];
+  assert.equal(log.version, '2.1.0');
+  assert.equal(run.tool.driver.name, 'qg-ratchet');
+  assert.deepEqual(
+    run.tool.driver.rules.map((r) => r.id),
+    ['ratchet/coverage', 'ratchet/lint'],
+  );
+  assert.equal(run.results.length, 2);
+  assert.equal(run.results[0].level, 'error');
+  assert.match(run.results[0].message.text, /lines.*90.*80/);
+  assert.equal(run.results[1].message.text, 'lint subiu');
+  assert.equal(run.results[0].locations[0].physicalLocation.artifactLocation.uri, 'scripts/baseline.json');
+  assert.notEqual(
+    run.results[0].partialFingerprints['qgFingerprint/v1'],
+    run.results[1].partialFingerprints['qgFingerprint/v1'],
+  );
+  assert.deepEqual(ratchetSarif([]).runs[0].results, []);
+});
+
+test('check --sarif grava o SARIF do ratchet e mantém exit 1 na regressão', () => {
+  const project = tempProject();
+  fs.mkdirSync(path.join(project, 'scripts'), { recursive: true });
+  writeCoverage(project, 70);
+  fs.writeFileSync(path.join(project, 'scripts/baseline.json'), JSON.stringify({ coverage: { lines: 90 } }));
+  const out = path.join(project, '.quality-gate', 'reports', 'ratchet.sarif');
+  const r = require('node:child_process').spawnSync(
+    'node',
+    [path.join(__dirname, 'quality-gate.js'), 'check', '--sarif', out],
+    { cwd: project, encoding: 'utf8', env: { ...process.env, CI: '', GITHUB_ACTIONS: '' } },
+  );
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const results = JSON.parse(fs.readFileSync(out, 'utf8')).runs[0].results;
+  assert.equal(results.length, 1);
+  assert.equal(results[0].ruleId, 'ratchet/coverage');
 });

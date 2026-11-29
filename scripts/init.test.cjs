@@ -11,7 +11,7 @@ const {
   shellCommands,
   surfaceCommands,
 } = require('./lib/package-manager.cjs');
-const { nodeWorkflow } = require('./lib/workflow-templates.cjs');
+const { nodeWorkflow, pythonWorkflow } = require('./lib/workflow-templates.cjs');
 const configure = require('./configure-project.cjs');
 const { configureProject } = configure;
 const { analyzeQualityGate, requiredFiles } = require('./doctor.cjs');
@@ -361,4 +361,29 @@ test('addPackageScript adds "qg" once, keeping key order, indentation and CRLF',
   assert.match(text, /\r\n {8}"qg"/);
   assert.equal(addPackageScript(dir, false), 'já tem o script qg');
   assert.equal(fs.readFileSync(file, 'utf8'), text);
+});
+
+// Frente 002 (US3): SARIF de segredos e do ratchet sobe para o code scanning sem quebrar repo sem ele.
+test('templates sobem SARIF com upload-sarif pinado por SHA e continue-on-error', () => {
+  const node = nodeWorkflow('.', { secretScan: true, secretScanIgnore: ['.agents/'] });
+  assert.match(
+    node,
+    /secret-scan\.cjs --all --ignore \.agents\/ --sarif \.quality-gate\/reports\/secrets\.sarif/,
+  );
+  assert.match(node, /quality-gate\.js check --sarif \.quality-gate\/reports\/ratchet\.sarif/);
+  assert.equal((node.match(/codeql-action\/upload-sarif@[0-9a-f]{40} #/g) || []).length, 2);
+  assert.equal((node.match(/security-events: write/g) || []).length, 2);
+  assert.match(node, /category: qg-secrets/);
+  assert.match(node, /category: qg-ratchet/);
+  assert.match(node, /continue-on-error: true\s+uses: github\/codeql-action\/upload-sarif/);
+  const plain = nodeWorkflow('.', {});
+  assert.equal(
+    (plain.match(/security-events: write/g) || []).length,
+    1,
+    'sem secretScan, só o job de testes',
+  );
+  const py = pythonWorkflow('.', {});
+  assert.match(py, /quality-gate\.js check --sarif/);
+  assert.match(py, /permissions:\s+contents: read\s+actions: read\s+security-events: write\s+defaults:/);
+  assert.match(py, /upload-sarif@[0-9a-f]{40} #/);
 });
