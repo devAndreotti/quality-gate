@@ -221,7 +221,8 @@ test('parseArgs aceita listas separadas por vírgula e recusa argumento desconhe
   const args = parseArgs(['--runs-on', 'self-hosted, csms-core', '--branches', 'dev,main']);
   assert.deepEqual(args.runsOn, ['self-hosted', 'csms-core']);
   assert.deepEqual(args.branches, ['dev', 'main']);
-  assert.throws(() => parseArgs(['--sonar']), /desconhecido/);
+  // --sonar agora existe (modo personal); no company ele é recusado pelo runInit (init-modes.test.cjs).
+  assert.throws(() => parseArgs(['--sonarr']), /desconhecido/);
   const all = parseArgs([
     '--project',
     'x',
