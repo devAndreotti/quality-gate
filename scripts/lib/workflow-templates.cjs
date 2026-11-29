@@ -214,7 +214,7 @@ const ACTIONS = {
   downloadArtifact: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8',
   sonarScan: 'SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8',
   sonarGate: 'sonarsource/sonarqube-quality-gate-action@ad79b13d38cce47457fb4059994f2d79e1dc625a # master',
-  uploadSarif: 'github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3',
+  uploadSarif: 'github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5',
 };
 
 // Permissões do job que sobe SARIF para o code scanning.
