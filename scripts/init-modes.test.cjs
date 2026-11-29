@@ -148,6 +148,14 @@ test('personal instala o inventário do QualityGate.ps1 -Init (menos experimenta
   assert.equal(files.level, 'ok', files.detail);
 });
 
+test('reexecução sem --mode mantém o modo gravado na policy', () => {
+  const root = nodeProject();
+  runInit(personal(root));
+  const again = personal(root);
+  delete again.mode;
+  assert.equal(runInit(again).install.mode, 'personal');
+});
+
 test('personal em projeto sem FUNDING não cria FUNDING nem liga o funding do bootstrap', () => {
   const root = nodeProject();
   runInit(personal(root));

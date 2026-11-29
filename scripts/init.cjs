@@ -524,7 +524,8 @@ function runInit(options = {}) {
   const templateRoot = path.resolve(options.templateRoot || TEMPLATE_ROOT);
   const projectRoot = path.resolve(options.project || process.cwd());
   const dryRun = Boolean(options.dryRun);
-  const mode = options.mode || 'company';
+  // Sem --mode, reaproveita o modo gravado na última instalação (policy.install.mode).
+  const mode = options.mode || readPolicy(projectRoot)?.install?.mode || 'company';
   const exec = options.exec || childProcess.execFileSync;
   if (!MODES.includes(mode)) {
     throw new Error(
