@@ -28,7 +28,7 @@ const MODES = ['company', 'personal'];
 const COPY_ROOTS = ['scripts', '.quality-gate'];
 const PERSONAL_ROOTS = [...COPY_ROOTS, '.github', '.codex'];
 // Do projeto depois de criados: o modo personal só grava se não existirem, e não entram no manifesto.
-const CREATE_ONLY = ['VERSION', 'CHANGELOG.md', '.github/dependabot.yml', '.github/copilot-instructions.md'];
+const CREATE_ONLY = ['VERSION', 'CHANGELOG.md', '.github/copilot-instructions.md'];
 // Fora da cópia: testes e admin deste repo, dados locais e o que o projeto já tem de seu.
 const SKIP = [
   /\.test\.(c?js|ps1)$/,
@@ -40,6 +40,7 @@ const SKIP = [
   /^\.quality-gate\/reports\//,
   /^\.github\/workflows\/quality-(gate|extras)\.yml$/, // gerados pelo configure-project
   /^\.github\/FUNDING\.yml$/, // link de doação do próprio gate, nunca vai para projeto
+  /^\.github\/dependabot\.yml$/, // o do projeto é gerado (ensureDependabot)
 ];
 const GITIGNORE_ENTRIES = ['.quality-gate/state.json', '.quality-gate/reports/'];
 const MANIFEST = '.quality-gate/manifest.json';
@@ -52,6 +53,7 @@ function parseArgs(argv) {
     branches: null,
     secretScanIgnore: null,
     withExperimental: null,
+    dependabot: null,
     sonar: null,
     sonarOrg: null,
     repo: null,
@@ -81,6 +83,8 @@ function parseArgs(argv) {
       args.secretScanIgnore = list(argv[++index]);
     } else if (arg === '--with-experimental') {
       args.withExperimental = true;
+    } else if (arg === '--dependabot' || arg === '--no-dependabot') {
+      args.dependabot = arg === '--dependabot';
     } else if (arg === '--sonar') {
       args.sonar = true;
     } else if (arg === '--sonar-org') {
@@ -253,15 +257,16 @@ function completePolicy(templateRoot, projectRoot, dryRun) {
 }
 
 // Grava policy.install. Nenhum modo cria FUNDING (bootstrap.funding desligado nos dois);
-// company também não leva README, LICENSE nem dependabot do bootstrap pessoal.
+// company também não leva README nem LICENSE; o dependabot do setup.js segue install.dependabot.
 function applyInstallPolicy(projectRoot, install) {
   const policyPath = path.join(projectRoot, '.quality-gate', 'policy.json');
   const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
   policy.bootstrap.funding.enabled = false;
   // O validador exige o campo; o valor do template é a conta pessoal do mantenedor.
   policy.bootstrap.funding.buyMeACoffee = 'disabled';
+  policy.bootstrap.dependabot.enabled = install.dependabot;
   if (install.mode === 'company') {
-    for (const key of ['license', 'dependabot', 'readme']) {
+    for (const key of ['license', 'readme']) {
       policy.bootstrap[key].enabled = false;
     }
     policy.github.copilotReview = false;
@@ -319,6 +324,19 @@ function runGitHubSetup(projectRoot, options, install, warnings) {
   return `falhou: setup.js saiu com ${result.status}`;
 }
 
+// .github/dependabot.yml gerado para o projeto (npm/yarn/pnpm, uv, github-actions), só se faltar.
+function ensureDependabot(projectRoot, enabled, dryRun) {
+  if (!enabled) return 'desligado (--dependabot liga)';
+  const file = path.join(projectRoot, '.github', 'dependabot.yml');
+  if (fs.existsSync(file)) return 'mantido (já existe)';
+  if (!dryRun) {
+    const { dependabotContent, detectProjectInfo } = require('./bootstrap-repo.cjs');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, dependabotContent(detectProjectInfo(projectRoot)));
+  }
+  return 'cria .github/dependabot.yml';
+}
+
 function updateGitignore(projectRoot, dryRun) {
   const gitignore = path.join(projectRoot, '.gitignore');
   const current = fs.existsSync(gitignore) ? fs.readFileSync(gitignore, 'utf8') : '';
@@ -372,6 +390,7 @@ function resolveInstall(projectRoot, options, previous, mode, exec) {
     branches: options.branches || previous.branches || ['main'],
     secretScanIgnore: options.secretScanIgnore || previous.secretScanIgnore || [],
     experimental: options.withExperimental ?? previous.experimental ?? false,
+    dependabot: options.dependabot ?? previous.dependabot ?? mode === 'personal',
   };
   if (mode !== 'personal') {
     if (options.sonar) throw new Error('--sonar só existe no modo personal (--mode personal)');
@@ -440,6 +459,7 @@ function runInit(options = {}) {
     const created = copyMissing(templateRoot, projectRoot, [...CREATE_ONLY, ...extra], dryRun);
     steps.push({ step: 'Só se ausentes', detail: created.length ? created.join(', ') : 'nada a criar' });
   }
+  steps.push({ step: 'Dependabot', detail: ensureDependabot(projectRoot, install.dependabot, dryRun) });
   steps.push({ step: 'Versão', detail: writeVersion(templateRoot, projectRoot, dryRun) });
 
   completePolicy(templateRoot, projectRoot, dryRun);

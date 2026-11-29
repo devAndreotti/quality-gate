@@ -428,6 +428,20 @@
         "experimental": {
           "type": "boolean"
         },
+        "dependabot": {
+          "type": "boolean"
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "claude",
+              "codex",
+              "copilot"
+            ]
+          },
+          "uniqueItems": true
+        },
         "sonar": {
           "type": "boolean"
         },
