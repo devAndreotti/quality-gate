@@ -2,20 +2,37 @@
 // qg init — instala ou atualiza o Quality Gate num projeto, sem PowerShell.
 //
 // Uso (a partir do checkout do quality-gate):
-//   node scripts/init.cjs --project <dir> [--runs-on self-hosted,label] [--branches dev,main]
-//                         [--secret-ignore .agents/] [--skip-baseline] [--dry-run] [--json]
+//   node scripts/init.cjs --project <dir> [--mode company|personal] [--runs-on self-hosted,label]
+//                         [--branches dev,main] [--secret-ignore .agents/] [--with-experimental]
+//                         [--skip-baseline] [--force] [--dry-run] [--json]
+//   personal: [--sonar] [--sonar-org ORG] [--repo owner/repo] [--skip-github] [--skip-codex]
 //
-// Modo company (o único deste comando; a instalação completa continua no qg-init do PowerShell):
-// copia scripts/ e .quality-gate/ e gera só o workflow do gate. Sem Sonar, sem outros workflows,
-// sem FUNDING/dependabot/.codex, sem commit e sem chamada ao GitHub. Rodar de novo atualiza
-// os scripts e reaproveita as opções gravadas em policy.install.
+// company (padrão): copia scripts/ e .quality-gate/ e gera só o workflow do gate. Sem Sonar, sem
+// outros workflows, sem FUNDING/dependabot/.codex e sem chamada ao GitHub.
+// personal: o que o antigo QualityGate.ps1 -Init fazia (inventário no plan.md da spec 005):
+// também .github/ (workflows extras), .codex/, VERSION e CHANGELOG.md se ausentes, Sonar só com
+// --sonar e o setup.js (ruleset, branch protection) quando houver token do GitHub.
+// Nenhum modo commita. Scripts experimentais (lib/catalog.cjs) só com --with-experimental.
+// Rodar de novo atualiza os arquivos do gate e reaproveita as opções gravadas em policy.install.
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { configureProject, detectProjectProfile } = require('./configure-project.cjs');
+const { isExperimental } = require('./lib/catalog.cjs');
+const { configureSonarProperties, detectRepoFromRemote } = require('./setup.js');
 
 const TEMPLATE_ROOT = path.resolve(__dirname, '..');
+const MODES = ['company', 'personal'];
 const COPY_ROOTS = ['scripts', '.quality-gate'];
+const PERSONAL_ROOTS = [...COPY_ROOTS, '.github', '.codex'];
+// Do projeto depois de criados: o modo personal só grava se não existirem, e não entram no manifesto.
+const CREATE_ONLY = [
+  'VERSION',
+  'CHANGELOG.md',
+  '.github/FUNDING.yml',
+  '.github/dependabot.yml',
+  '.github/copilot-instructions.md',
+];
 // Fora da cópia: testes e admin deste repo, dados locais e o que o projeto já tem de seu.
 const SKIP = [
   /\.test\.(c?js|ps1)$/,
@@ -25,6 +42,7 @@ const SKIP = [
   /^scripts\/.*\.example\.json$/,
   /^\.quality-gate\/(policy\.json|state\.json)$/,
   /^\.quality-gate\/reports\//,
+  /^\.github\/workflows\/quality-gate\.yml$/, // gerado pelo configure-project
 ];
 const GITIGNORE_ENTRIES = ['.quality-gate/state.json', '.quality-gate/reports/'];
 const MANIFEST = '.quality-gate/manifest.json';
@@ -36,6 +54,12 @@ function parseArgs(argv) {
     runsOn: null,
     branches: null,
     secretScanIgnore: null,
+    withExperimental: null,
+    sonar: null,
+    sonarOrg: null,
+    repo: null,
+    skipGithub: false,
+    skipCodex: false,
     skipBaseline: false,
     force: false,
     dryRun: false,
@@ -58,6 +82,18 @@ function parseArgs(argv) {
       args.branches = list(argv[++index]);
     } else if (arg === '--secret-ignore') {
       args.secretScanIgnore = list(argv[++index]);
+    } else if (arg === '--with-experimental') {
+      args.withExperimental = true;
+    } else if (arg === '--sonar') {
+      args.sonar = true;
+    } else if (arg === '--sonar-org') {
+      args.sonarOrg = argv[++index];
+    } else if (arg === '--repo') {
+      args.repo = argv[++index];
+    } else if (arg === '--skip-github') {
+      args.skipGithub = true;
+    } else if (arg === '--skip-codex') {
+      args.skipCodex = true;
     } else if (arg === '--skip-baseline') {
       args.skipBaseline = true;
     } else if (arg === '--force') {
@@ -85,16 +121,23 @@ function walk(root, relative) {
 }
 
 // Só arquivos versionados do template: nada de relatório, node_modules ou rascunho local.
-function templateFiles(templateRoot, exec = childProcess.execFileSync) {
+// opts.roots: pastas copiadas; opts.experimental: inclui os scripts experimentais do catálogo.
+function templateFiles(templateRoot, exec = childProcess.execFileSync, opts = {}) {
+  const roots = opts.roots || COPY_ROOTS;
   let files;
   try {
-    files = String(exec('git', ['-C', templateRoot, 'ls-files', '--', ...COPY_ROOTS], { encoding: 'utf8' }))
+    files = String(exec('git', ['-C', templateRoot, 'ls-files', '--', ...roots], { encoding: 'utf8' }))
       .split('\n')
       .filter(Boolean);
   } catch {
-    files = COPY_ROOTS.flatMap((dir) => walk(templateRoot, dir));
+    files = roots.flatMap((dir) => walk(templateRoot, dir));
   }
-  return files.filter((file) => !SKIP.some((pattern) => pattern.test(file)));
+  return files.filter(
+    (file) =>
+      !SKIP.some((pattern) => pattern.test(file)) &&
+      !CREATE_ONLY.includes(file) &&
+      (opts.experimental || !isExperimental(file)),
+  );
 }
 
 function readPolicy(projectRoot) {
@@ -125,11 +168,12 @@ function findConflicts(templateRoot, projectRoot, files) {
   });
 }
 
-function copyFiles(templateRoot, projectRoot, files, dryRun) {
+// manifest: o que o gate considera seu (files mais experimental mantido de instalação anterior).
+function copyFiles(templateRoot, projectRoot, files, dryRun, manifest = files) {
   let changed = 0;
   if (!dryRun) {
     fs.mkdirSync(path.join(projectRoot, '.quality-gate'), { recursive: true });
-    fs.writeFileSync(path.join(projectRoot, MANIFEST), `${JSON.stringify({ files }, null, 2)}\n`);
+    fs.writeFileSync(path.join(projectRoot, MANIFEST), `${JSON.stringify({ files: manifest }, null, 2)}\n`);
   }
   for (const file of files) {
     const source = path.join(templateRoot, file);
@@ -145,6 +189,20 @@ function copyFiles(templateRoot, projectRoot, files, dryRun) {
     }
   }
   return changed;
+}
+
+// Copia do template só o que o projeto ainda não tem; devolve o que foi (ou seria) criado.
+function copyMissing(templateRoot, projectRoot, files, dryRun) {
+  const created = files.filter(
+    (file) => fs.existsSync(path.join(templateRoot, file)) && !fs.existsSync(path.join(projectRoot, file)),
+  );
+  if (!dryRun) {
+    for (const file of created) {
+      fs.mkdirSync(path.dirname(path.join(projectRoot, file)), { recursive: true });
+      fs.copyFileSync(path.join(templateRoot, file), path.join(projectRoot, file));
+    }
+  }
+  return created;
 }
 
 function writeVersion(templateRoot, projectRoot, dryRun) {
@@ -196,20 +254,69 @@ function completePolicy(templateRoot, projectRoot, dryRun) {
   );
 }
 
-// Modo company: nada de README, LICENSE, FUNDING ou dependabot do bootstrap pessoal.
-function applyCompanyPolicy(projectRoot, install, dryRun) {
+// Grava policy.install. Modo company: nada de README, LICENSE, FUNDING ou dependabot do bootstrap pessoal.
+function applyInstallPolicy(projectRoot, install) {
   const policyPath = path.join(projectRoot, '.quality-gate', 'policy.json');
   const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
-  for (const key of ['license', 'funding', 'dependabot', 'readme']) {
-    policy.bootstrap[key].enabled = false;
+  if (install.mode === 'company') {
+    for (const key of ['license', 'funding', 'dependabot', 'readme']) {
+      policy.bootstrap[key].enabled = false;
+    }
+    // O validador exige o campo; o valor do template é a conta pessoal do mantenedor.
+    policy.bootstrap.funding.buyMeACoffee = 'disabled';
+    policy.github.copilotReview = false;
   }
-  // O validador exige o campo; o valor do template é a conta pessoal do mantenedor.
-  policy.bootstrap.funding.buyMeACoffee = 'disabled';
-  policy.github.copilotReview = false;
   policy.install = install;
-  if (!dryRun) {
-    fs.writeFileSync(policyPath, `${JSON.stringify(policy, null, 2)}\n`);
+  fs.writeFileSync(policyPath, `${JSON.stringify(policy, null, 2)}\n`);
+}
+
+// owner/repo do remoto origin, ou null (repo sem remoto do GitHub).
+function remoteRepo(projectRoot, exec) {
+  try {
+    const options = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+    return detectRepoFromRemote(exec('git', ['-C', projectRoot, 'remote', 'get-url', 'origin'], options));
+  } catch {
+    return null;
   }
+}
+
+function githubToken(env, exec) {
+  if (env.GITHUB_TOKEN || env.GH_TOKEN) return env.GITHUB_TOKEN || env.GH_TOKEN;
+  try {
+    const options = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000 };
+    return String(exec('gh', ['auth', 'token'], options)).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Ruleset, branch protection e secret do Sonar pelo setup.js do projeto. Sem token não falha:
+// pula com aviso. O token vai só no ambiente do filho, nunca no argv.
+function runGitHubSetup(projectRoot, options, install, warnings) {
+  if (options.skipGithub) return 'pulado (--skip-github)';
+  if (options.dryRun) return 'setup.js rodaria com token do GitHub (dry-run)';
+  const env = options.env || process.env;
+  const token = githubToken(env, options.exec || childProcess.execFileSync);
+  if (!token) {
+    warnings.push(
+      'GitHub pulado: sem GITHUB_TOKEN, GH_TOKEN nem `gh auth token`; depois rode `node scripts/setup.js` com GITHUB_TOKEN definido',
+    );
+    return 'pulado: sem token';
+  }
+  const args = [
+    path.join(projectRoot, 'scripts', 'setup.js'),
+    ...(options.repo ? [`--repo=${options.repo}`] : []),
+    ...(install.sonar ? [`--sonar-org=${install.sonarOrg}`] : ['--skip-sonar']),
+  ];
+  const spawn = options.spawn || childProcess.spawnSync;
+  const result = spawn(process.execPath, args, {
+    cwd: projectRoot,
+    stdio: 'inherit',
+    env: { ...env, GITHUB_TOKEN: token },
+  });
+  if (result.status === 0) return 'configurado (setup.js)';
+  warnings.push(`setup.js saiu com ${result.status}; corrija e rode de novo: node scripts/setup.js`);
+  return `falhou: setup.js saiu com ${result.status}`;
 }
 
 function updateGitignore(projectRoot, dryRun) {
@@ -258,12 +365,37 @@ function captureBaseline(projectRoot, dryRun) {
     : 'sem coverage: rode os testes com coverage e depois `qg coverage update`';
 }
 
+function resolveInstall(projectRoot, options, previous, mode, exec) {
+  const install = {
+    mode,
+    runsOn: options.runsOn || previous.runsOn || [],
+    branches: options.branches || previous.branches || ['main'],
+    secretScanIgnore: options.secretScanIgnore || previous.secretScanIgnore || [],
+    experimental: options.withExperimental ?? previous.experimental ?? false,
+  };
+  if (mode !== 'personal') {
+    if (options.sonar) throw new Error('--sonar só existe no modo personal (--mode personal)');
+    return install;
+  }
+  install.sonar = options.sonar ?? previous.sonar ?? false;
+  if (install.sonar) {
+    const org = options.sonarOrg || previous.sonarOrg || remoteRepo(projectRoot, exec)?.owner;
+    if (!org) throw new Error('--sonar precisa de --sonar-org ORG (ou de um remoto origin no GitHub)');
+    install.sonarOrg = org;
+  }
+  return install;
+}
+
 function runInit(options = {}) {
   const templateRoot = path.resolve(options.templateRoot || TEMPLATE_ROOT);
   const projectRoot = path.resolve(options.project || process.cwd());
   const dryRun = Boolean(options.dryRun);
-  if (options.mode && options.mode !== 'company') {
-    throw new Error(`modo ${options.mode} não existe aqui; a instalação completa é o qg-init (PowerShell)`);
+  const mode = options.mode || 'company';
+  const exec = options.exec || childProcess.execFileSync;
+  if (!MODES.includes(mode)) {
+    throw new Error(
+      `modo ${mode} não existe: use --mode company ou --mode personal (o antigo qg-init virou --mode personal)`,
+    );
   }
   if (projectRoot === templateRoot) {
     throw new Error(
@@ -278,26 +410,36 @@ function runInit(options = {}) {
     throw new Error(`stack ${profile.name} não suportada (node ou python-uv)`);
   }
 
-  const previous = readPolicy(projectRoot)?.install || {};
-  const install = {
-    mode: 'company',
-    runsOn: options.runsOn || previous.runsOn || [],
-    branches: options.branches || previous.branches || ['main'],
-    secretScanIgnore: options.secretScanIgnore || previous.secretScanIgnore || [],
-  };
-
-  const files = templateFiles(templateRoot, options.exec);
+  const install = resolveInstall(projectRoot, options, readPolicy(projectRoot)?.install || {}, mode, exec);
+  const personal = mode === 'personal';
+  const roots = personal
+    ? PERSONAL_ROOTS.filter((dir) => !(options.skipCodex && dir === '.codex'))
+    : COPY_ROOTS;
+  const files = templateFiles(templateRoot, options.exec, { roots, experimental: install.experimental });
   const conflicts = findConflicts(templateRoot, projectRoot, files);
   if (conflicts.length > 0 && !options.force) {
     throw new Error(
       `o projeto já tem arquivos com esses nomes (use --force para sobrescrever): ${conflicts.join(', ')}`,
     );
   }
+  const warnings = [];
+  // Experimental de instalação anterior: não apaga nem atualiza, e segue no manifesto.
+  const kept = [...readManifest(projectRoot)].filter(
+    (file) => isExperimental(file) && !files.includes(file) && fs.existsSync(path.join(projectRoot, file)),
+  );
+  if (kept.length > 0) {
+    warnings.push(
+      `scripts experimentais mantidos sem atualizar (use --with-experimental para atualizar): ${kept.join(', ')}`,
+    );
+  }
   const steps = [];
-  steps.push({
-    step: 'Arquivos',
-    detail: `${copyFiles(templateRoot, projectRoot, files, dryRun)} de ${files.length} alterados`,
-  });
+  const changed = copyFiles(templateRoot, projectRoot, files, dryRun, [...files, ...kept]);
+  steps.push({ step: 'Arquivos', detail: `${changed} de ${files.length} alterados` });
+  if (personal) {
+    const extra = install.sonar ? ['sonar-project.properties'] : [];
+    const created = copyMissing(templateRoot, projectRoot, [...CREATE_ONLY, ...extra], dryRun);
+    steps.push({ step: 'Só se ausentes', detail: created.length ? created.join(', ') : 'nada a criar' });
+  }
   steps.push({ step: 'Versão', detail: writeVersion(templateRoot, projectRoot, dryRun) });
 
   completePolicy(templateRoot, projectRoot, dryRun);
@@ -305,16 +447,26 @@ function runInit(options = {}) {
     projectRoot,
     templateRoot,
     dryRun,
-    skipSonar: true,
+    skipSonar: !install.sonar,
     runsOn: install.runsOn,
     branches: install.branches,
-    secretScan: true,
+    secretScan: !personal, // no personal, o secret-scan.yml copiado já cobre
     secretScanIgnore: install.secretScanIgnore,
-    installMode: 'company',
+    installMode: mode,
   });
   steps.push({ step: 'Workflow e policy', detail: configured.steps.map((s) => s.detail).join('; ') });
+  if (install.sonar) {
+    const sonar = configureSonarProperties({
+      projectRoot,
+      owner: install.sonarOrg,
+      repo: remoteRepo(projectRoot, exec)?.repo || path.basename(projectRoot),
+      sonarOrg: install.sonarOrg,
+      dryRun,
+    });
+    steps.push({ step: 'Sonar', detail: sonar.detail });
+  }
   if (!dryRun) {
-    applyCompanyPolicy(projectRoot, install, dryRun);
+    applyInstallPolicy(projectRoot, install);
   }
 
   const ignored = updateGitignore(projectRoot, dryRun);
@@ -323,12 +475,15 @@ function runInit(options = {}) {
     detail: ignored.length ? `adiciona ${ignored.join(', ')}` : 'já configurado',
   });
   steps.push({ step: 'package.json', detail: addPackageScript(projectRoot, dryRun) });
+  if (personal) {
+    steps.push({ step: 'GitHub', detail: runGitHubSetup(projectRoot, options, install, warnings) });
+  }
   steps.push({
     step: 'Baseline',
     detail: options.skipBaseline ? 'pulado' : captureBaseline(projectRoot, dryRun),
   });
 
-  return { projectRoot, templateRoot, dryRun, profile: profile.name, install, steps };
+  return { projectRoot, templateRoot, dryRun, profile: profile.name, install, steps, warnings };
 }
 
 // Caminho e mensagem vêm do argv: CR/LF escapado impede linha de log forjada.
@@ -337,19 +492,24 @@ function oneLine(text) {
 }
 
 function printResult(result) {
-  console.log(`\nQuality Gate init (company)${result.dryRun ? ' — dry-run, nada gravado' : ''}`);
+  const dry = result.dryRun ? ' — dry-run, nada gravado' : '';
+  console.log(`\nQuality Gate init (${result.install.mode})${dry}`);
   console.log(`Projeto: ${oneLine(result.projectRoot)} (${result.profile})`);
   for (const step of result.steps) {
     console.log(`  ${step.step.padEnd(18)} ${oneLine(step.detail)}`);
+  }
+  for (const warning of result.warnings) {
+    console.log(`  aviso: ${oneLine(warning)}`);
   }
   console.log(
     '\nPróximo: revise o diff (git status), rode `yarn qg doctor` (ou `node scripts/qg.cjs doctor`) e commite.',
   );
 }
 
-function main(argv = process.argv.slice(2)) {
+// deps (testes): env, exec e spawn injetados, sem rede nem gh de verdade.
+function main(argv = process.argv.slice(2), deps = {}) {
   const args = parseArgs(argv);
-  const result = runInit(args);
+  const result = runInit({ ...args, ...deps });
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {

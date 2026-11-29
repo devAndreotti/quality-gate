@@ -335,3 +335,27 @@ test('ghAPI configures an HTTPS request timeout', () => {
 
   assert.match(setupText, /req\.setTimeout\(/);
 });
+
+test('runSetup sem token ou com --skip-github faz só o local e pula o remoto sem falhar', async () => {
+  const project = tempProject();
+  fs.writeFileSync(path.join(project, 'sonar-project.properties'), 'sonar.projectKey=x\n');
+  const ghApi = async () => {
+    throw new Error('não devia chamar a API');
+  };
+  for (const [args, env, reason] of [
+    [{ repo: 'owner/repo', skipBootstrap: true }, {}, /sem GITHUB_TOKEN/],
+    [{ repo: 'owner/repo', skipBootstrap: true, skipGithub: true }, { GITHUB_TOKEN: 't' }, /--skip-github/],
+  ]) {
+    const result = await runSetup({ args, projectRoot: project, env, ghApi });
+    const remote = result.steps.filter((step) =>
+      ['sonar-secret', 'pr-ruleset', 'branch-protection'].includes(step.name),
+    );
+    assert.deepEqual(
+      remote.map((step) => step.status),
+      ['skipped', 'skipped', 'skipped'],
+    );
+    assert.match(remote[0].detail, reason);
+    assert.match(result.steps.find((step) => step.name === 'sonar-properties').status, /^(updated|ok)$/);
+  }
+  assert.equal(parseArgs(['--skip-github']).skipGithub, true);
+});
