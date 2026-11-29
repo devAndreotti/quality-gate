@@ -68,11 +68,12 @@ function loadCatalog(file) {
   try {
     raw = fs.readFileSync(file, 'utf8');
   } catch {
-    const error = new Error(
-      `catálogo não encontrado: ${file}. Copie scripts/fleet-github.example.json para lá e ajuste.`,
+    throw Object.assign(
+      new Error(
+        `catálogo não encontrado: ${file}. Copie scripts/fleet-github.example.json para lá e ajuste.`,
+      ),
+      { code: 'NO_CATALOG' },
     );
-    error.code = 'NO_CATALOG';
-    throw error;
   }
   return parseCatalog(JSON.parse(raw));
 }

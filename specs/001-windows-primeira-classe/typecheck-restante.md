@@ -1,6 +1,6 @@
 # Typecheck: erros que sobram depois do @types/node
 
-`npm run typecheck` (TypeScript 7.0.2, `types: ["node"]`): 876 erros na base, 133 depois desta frente. Todos ficam em arquivos de outras frentes (a regra da frente proíbe editar), então ficam para o integrador ou para uma frente própria. Quase todos são do modo JS do TypeScript 7: propriedade nova em `Error` (`err.code = ...`), objeto literal inferido pelo JSDoc e parâmetros opcionais sem `[nome]` no JSDoc.
+`npm run typecheck` (TypeScript 7.0.2, `types: ["node"]`): 876 erros na base, 131 depois desta frente. Todos ficam em arquivos de outras frentes (a regra da frente proíbe editar), então ficam para o integrador ou para uma frente própria. Quase todos vêm do modo JS do TypeScript 7: propriedade nova em `Error` (`err.code = ...`; troque por `Object.assign(new Error(msg), { code })`), objeto literal inferido pelo JSDoc e parâmetros opcionais sem `[nome]` no JSDoc.
 
 ## Por arquivo
 
@@ -31,8 +31,6 @@
       1 scripts/lib-utilities.test.cjs
       1 scripts/init.cjs
       1 scripts/fleet.cjs
-      1 scripts/fleet-github.e2e.test.cjs
-      1 scripts/fleet-github.cjs
       1 scripts/dashboard-publish.test.cjs
       1 scripts/dashboard-publish.cjs
       1 scripts/commit-lint.test.cjs
@@ -54,7 +52,6 @@ scripts/ci-diagnose.cjs(186,19): error TS2741: Property 'conclusion' is missing 
 scripts/dashboard-publish.cjs(209,23): error TS2769: No overload matches this call.
 scripts/docker-gate.cjs(259,14): error TS2339: Property 'reportPath' does not exist on type '{ status: string; reason: string; fallback: any; detection: any; command: any; } | { status: string; blocki
 scripts/docker-gate.cjs(288,10): error TS2339: Property 'reportPath' does not exist on type '{ status: string; blocking: any; warnings: any; detection: { root: string; hasDocker: boolean; dockerfiles:
-scripts/fleet-github.cjs(74,11): error TS2339: Property 'code' does not exist on type 'Error'.
 scripts/fleet.cjs(42,9): error TS2339: Property 'code' does not exist on type 'Error'.
 scripts/init.cjs(157,60): error TS2769: No overload matches this call.
 scripts/lib/ast-parser.cjs(32,26): error TS2339: Property 'basedir' does not exist on type '{}'.
