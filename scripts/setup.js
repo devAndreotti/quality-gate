@@ -246,10 +246,10 @@ function ghAPI(method, apiPath, body = null, { token = process.env.GITHUB_TOKEN,
         res.on('end', () => {
           const parsed = parseApiBody(data);
           if (res.statusCode >= 400) {
-            const error = new Error(formatGitHubApiError(res.statusCode, parsed, normalizedApiPath));
-            error.statusCode = res.statusCode;
-            error.apiPath = normalizedApiPath;
-            error.response = parsed;
+            const error = Object.assign(
+              new Error(formatGitHubApiError(res.statusCode, parsed, normalizedApiPath)),
+              { statusCode: res.statusCode, apiPath: normalizedApiPath, response: parsed },
+            );
             reject(error);
           } else resolve({ status: res.statusCode, body: parsed });
         });

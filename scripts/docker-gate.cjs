@@ -255,10 +255,8 @@ function runDockerGate(options = {}) {
 
   if (!fs.existsSync(scriptPath)) {
     const result = handleUnavailableDoctor({ policy, detection, command });
-    if (result.status !== 'skipped') {
-      result.reportPath = writeQualityGateReport(root, result);
-    }
-    return result;
+    if (result.status === 'skipped') return result;
+    return { ...result, reportPath: writeQualityGateReport(root, result) };
   }
 
   if (dryRun) {
@@ -285,8 +283,7 @@ function runDockerGate(options = {}) {
 
   const gate = summarizeDoctorResult(doctorResult, policy);
   const result = { ...gate, detection, command, doctorResult };
-  result.reportPath = writeQualityGateReport(root, result);
-  return result;
+  return { ...result, reportPath: writeQualityGateReport(root, result) };
 }
 
 function printHuman(result) {

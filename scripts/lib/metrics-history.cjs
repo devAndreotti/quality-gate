@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+/** @param {{ date: string, commit?: string|null, coverage?: any, codeScanningOpen?: number|null, dependabotOpen?: number|null }} fields */
 function makeSnapshot({ date, commit, coverage, codeScanningOpen, dependabotOpen }) {
   return {
     date: String(date).slice(0, 10),

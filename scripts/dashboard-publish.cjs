@@ -206,6 +206,7 @@ ${renderSnapshot(state.snapshot, root)}
 }
 
 // Abre o arquivo no navegador padrão, sem esperar.
+/** @returns {[string, string[]]} */
 function openCommand(file, platform = process.platform) {
   if (platform === 'win32') return ['explorer.exe', [file]];
   if (platform === 'darwin') return ['open', [file]];

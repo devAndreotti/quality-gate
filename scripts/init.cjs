@@ -211,6 +211,7 @@ function writeVersion(templateRoot, projectRoot, dryRun) {
   try {
     // git do PATH, como no resto do gate (lib/github.cjs): ferramenta de dev, binário fixo.
     const args = ['-C', templateRoot, 'rev-parse', '--short', 'HEAD'];
+    /** @type {import('node:child_process').ExecFileSyncOptions} */
     const options = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
     commit = String(childProcess.execFileSync('git', args, options)).trim(); // NOSONAR
   } catch {

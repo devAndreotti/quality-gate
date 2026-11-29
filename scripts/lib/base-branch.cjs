@@ -8,6 +8,7 @@ function gitDefaultBranch(root) {
   try {
     // git do PATH, comando fixo, como no resto do gate (lib/github.cjs).
     const args = ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'];
+    /** @type {import('node:child_process').ExecFileSyncOptions} */
     const options = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
     const ref = String(execFileSync('git', args, options)).trim(); // NOSONAR
     return ref.replace(/^origin\//, '') || null;

@@ -151,6 +151,7 @@ function failedAdvisoryNames(snapshot) {
 function diagnoseSnapshot({ snapshot, logs = {}, now }) {
   const failedJobs = failedJobsFromSnapshot(snapshot);
   const advisoryFailures = failedAdvisoryNames(snapshot);
+  /** @type {any[]} */
   const findings = failedJobs.map((job) => {
     if (advisoryFailures.has(String(job.name || '').toLowerCase())) {
       return {
@@ -279,6 +280,7 @@ function diagnoseRun(options) {
     githubApi: options.githubApi ? githubApi : null,
     reportsRoot: options.reportsRoot,
   });
+  /** @type {any[]} */
   const findings = failedJobs.map((job) => {
     let log;
     try {

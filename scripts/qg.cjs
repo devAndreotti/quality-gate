@@ -513,9 +513,9 @@ function distance(a, b) {
 
 function suggest(name) {
   const best = Object.keys(COMMANDS)
-    .map((command) => [command, distance(name, command)])
-    .sort((x, y) => x[1] - y[1])[0];
-  return best && best[1] <= 2 ? best[0] : null;
+    .map((command) => ({ command, cost: distance(name, command) }))
+    .sort((x, y) => x.cost - y.cost)[0];
+  return best && best.cost <= 2 ? best.command : null;
 }
 
 // Decide o que fazer sem executar nada: { code, out } ou { run: {script, args} }.

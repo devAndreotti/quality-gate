@@ -155,10 +155,12 @@ function collectFileSizes(root, maxFileLines = 300) {
 function collectAll(root) {
   const coverage = collectCoverage(root) || collectPythonCoverage(root);
   if (!coverage) {
-    const missing = new Error(
-      'coverage nao encontrado. Rode node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info scripts/*.test.cjs ou uv run pytest --cov=src --cov-report=json:../coverage/coverage.json',
+    const missing = Object.assign(
+      new Error(
+        'coverage nao encontrado. Rode node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info scripts/*.test.cjs ou uv run pytest --cov=src --cov-report=json:../coverage/coverage.json',
+      ),
+      { code: 'COVERAGE_MISSING' },
     );
-    missing.code = 'COVERAGE_MISSING';
     throw missing;
   }
   return {

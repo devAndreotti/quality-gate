@@ -36,11 +36,12 @@ function parseCatalog(data) {
 
 function loadCatalog(catalogPath) {
   if (!fs.existsSync(catalogPath)) {
-    const err = new Error(
-      `catalogo nao encontrado: ${catalogPath}. Copie scripts/fleet.example.json e ajuste os caminhos.`,
+    throw Object.assign(
+      new Error(
+        `catalogo nao encontrado: ${catalogPath}. Copie scripts/fleet.example.json e ajuste os caminhos.`,
+      ),
+      { code: 'NO_CATALOG' },
     );
-    err.code = 'NO_CATALOG';
-    throw err;
   }
   return parseCatalog(JSON.parse(fs.readFileSync(catalogPath, 'utf8')));
 }

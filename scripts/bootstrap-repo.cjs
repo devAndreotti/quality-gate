@@ -72,6 +72,7 @@ function readJsonIfExists(filePath) {
 function detectRemote(projectRoot) {
   try {
     // git do PATH, comando fixo, como no resto do gate (lib/github.cjs).
+    /** @type {import('node:child_process').ExecSyncOptions} */
     const options = { cwd: projectRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
     const remote = String(childProcess.execSync('git remote get-url origin', options)).trim(); // NOSONAR
     const match = remote.match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?$/);
