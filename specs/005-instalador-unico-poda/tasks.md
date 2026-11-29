@@ -29,4 +29,4 @@
 ## Phase 4: Polish
 
 - [X] T016 `docs-changes.md` (README: tabela de scripts, modos do init) e `scriply-followup.md`
-- [ ] T017 lint, prettier, suíte, diff coverage
+- [X] T017 lint, prettier, suíte, diff coverage
