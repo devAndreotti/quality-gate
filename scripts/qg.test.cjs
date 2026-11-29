@@ -272,3 +272,27 @@ test('qg babysit is in the menu and its help says the continuous loop belongs to
   assert.match(help, /um ciclo/);
   assert.match(help, /qg babysit 7/);
 });
+
+test('qg newcode e qg newdup resolvem o script certo e injetam --base origin/<base> quando ausente', () => {
+  for (const [name, script] of [
+    ['newcode', 'new-code-findings.cjs'],
+    ['newdup', 'new-code-duplication.cjs'],
+  ]) {
+    const run = resolve([name, '--json'], ROOT).run;
+    assert.equal(path.basename(run.script), script);
+    assert.equal(run.args[0], '--base');
+    assert.match(run.args[1], /^origin\//);
+    assert.deepEqual(resolve([name, '--base', 'origin/dev'], ROOT).run.args, ['--base', 'origin/dev']);
+    assert.match(resolve(['help', name], ROOT).out, new RegExp(`qg ${name} --strict`));
+  }
+});
+
+test('qg fix e qg hook resolvem para local-validate --fix e hook.cjs', () => {
+  assert.deepEqual(resolve(['fix'], ROOT).run.args, ['--fix']);
+  const hook = resolve(['hook', 'status'], ROOT).run;
+  assert.match(hook.script, /hook\.cjs$/);
+  assert.deepEqual(hook.args, ['status']);
+  assert.match(resolve(['help', 'pr'], ROOT).out, /qg pr --staged/);
+  assert.match(resolve(['help', 'init'], ROOT).out, /--mode personal/);
+  assert.ok(!MENU_ITEMS.some((item) => item.name === 'hook'));
+});
