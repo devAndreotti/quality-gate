@@ -11,12 +11,33 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { openFile } = require('./dashboard-publish.cjs');
+const { bar, colorEnabled, heading, padEnd, palette, uiWidth } = require('./lib/console-ui.cjs');
+const { PAGE_CSS, assertNotTracked } = require('./lib/html-theme.cjs');
 
 const DEFAULT_CATALOG = '.quality-gate/fleet-github.json';
 const DEFAULT_IGNORE = ['Dependabot Updates'];
 const FAILURES = new Set(['failure', 'timed_out', 'startup_failure', 'action_required']);
 
 class UsageError extends Error {}
+
+// Catálogo global do usuário, para ver todos os projetos de qualquer repo.
+function userCatalogPath(env = process.env) {
+  const base = env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(base, 'quality-gate', 'fleet-github.json');
+}
+
+// O catálogo padrão do projeto, se existir; senão o global do usuário.
+function resolveCatalog(file, env = process.env) {
+  if (file !== DEFAULT_CATALOG || fs.existsSync(file)) return file;
+  const user = userCatalogPath(env);
+  return fs.existsSync(user) ? user : file;
+}
+
+// Página da frota: junto do histórico, fora de qualquer repo (mostra todos os projetos).
+function defaultDashboardPath(env = process.env) {
+  return path.join(path.dirname(defaultHistoryPath(env)), 'fleet.html');
+}
 
 function defaultHistoryPath(env = process.env) {
   const base = env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
@@ -25,8 +46,12 @@ function defaultHistoryPath(env = process.env) {
 
 function parseCatalog(data) {
   const owner = data && typeof data.owner === 'string' ? data.owner.trim() : '';
-  if (!owner) throw new Error('catálogo sem "owner"');
-  if (!Array.isArray(data.repos)) throw new Error('catálogo sem lista "repos"');
+  if (data && !Array.isArray(data.repos) && owner) throw new Error('catálogo sem lista "repos"');
+  const qualified =
+    Array.isArray(data?.repos) &&
+    data.repos.length > 0 &&
+    data.repos.every((item) => String(typeof item === 'string' ? item : item?.name).includes('/'));
+  if (!owner && !qualified) throw new Error('catálogo sem "owner"');
   const repos = data.repos.map((item, i) => {
     const name = typeof item === 'string' ? item : item && item.name;
     if (typeof name !== 'string' || name.trim() === '') throw new Error(`repos[${i}] sem "name"`);
@@ -95,10 +120,10 @@ function readCoverage(full, branch, file, exec) {
 }
 
 function collectRepo(owner, entry, ignore, exec, now) {
-  const full = `${owner}/${entry.name}`;
+  const full = entry.name.includes('/') ? entry.name : `${owner}/${entry.name}`;
   const ts = now.toISOString();
   const branch = gh(['api', `repos/${full}`, '--jq', '.default_branch'], exec);
-  if (!branch) return { ts, repo: entry.name, error: 'inacessível ou sem permissão' };
+  if (!branch) return { ts, repo: entry.name, full, error: 'inacessível ou sem permissão' };
   const gate =
     gh(['api', `repos/${full}/contents/.quality-gate/policy.json`, '--jq', '.name'], exec) !== null;
   const runs = parseJson(
@@ -133,6 +158,7 @@ function collectRepo(owner, entry, ignore, exec, now) {
   return {
     ts,
     repo: entry.name,
+    full,
     branch,
     gate,
     workflows,
@@ -168,33 +194,158 @@ function readHistory(file) {
 const escapeHtml = (s) =>
   String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+const STATUS_CLASS = { ok: 'ok', falha: 'fail', parcial: 'running', 'sem runs': 'other', erro: 'fail' };
+
+function fleetChip(cls, label) {
+  return `<span class="chip ${cls}">${escapeHtml(label)}</span>`;
+}
+
+const STATUS_MARK = {
+  ok: ['green', '✔'],
+  falha: ['red', '✖'],
+  erro: ['red', '✖'],
+  parcial: ['yellow', '◌'],
+  'sem runs': ['gray', '○'],
+};
+
+// Ordem na tabela: o que precisa de atenção primeiro.
+const STATUS_ORDER = ['falha', 'erro', 'parcial', 'sem runs', 'ok'];
+
+function tildePath(file) {
+  const home = os.homedir();
+  const full = path.resolve(file);
+  return full.startsWith(home) ? `~${full.slice(home.length)}` : full;
+}
+
+function coverageCell(c, coverage) {
+  if (!coverage || !Number.isFinite(Number(coverage.lines))) return c.gray('sem cobertura'.padEnd(17));
+  const value = Math.round(Number(coverage.lines) * 10) / 10;
+  return `${bar(c, value, 10)} ${c.bold(`${value}%`.padStart(6))}`;
+}
+
+function workflowsCell(c, workflows) {
+  const list = workflows || [];
+  if (!list.length) return c.gray('sem execuções');
+  const failed = list.filter((w) => FAILURES.has(w.conclusion));
+  const ok = list.filter((w) => w.conclusion === 'success').length;
+  const head = `${c.green(`✔ ${ok}`)} ${(failed.length ? c.red : c.gray)(`✖ ${failed.length}`)}`;
+  return failed.length ? `${head}  ${c.red(failed.map((w) => w.name).join(', '))}` : head;
+}
+
+// Saída de terminal: tabela com situação, cobertura em barra e workflows, problemas primeiro.
+function renderText(records, failing, args, c, width = 60) {
+  const ok = records.filter((r) => statusOf(r) === 'ok').length;
+  const tally = `${c.white(`${records.length} repos`)} ${c.gray('·')} ${c.green(`${ok} ok`)} ${c.gray('·')} ${(failing ? c.red : c.gray)(`${failing} em falha`)}`;
+  const nameWidth = Math.max(4, ...records.map((r) => r.repo.length));
+  const sorted = [...records].sort(
+    (a, b) => STATUS_ORDER.indexOf(statusOf(a)) - STATUS_ORDER.indexOf(statusOf(b)),
+  );
+  const lines = [
+    heading(c, failing ? 'red' : 'green', 'Frota', tally, width),
+    `     ${c.gray(`${'repo'.padEnd(nameWidth)}  ${'situação'.padEnd(9)} ${'cobertura'.padEnd(17)}  workflows`)}`,
+  ];
+  for (const r of sorted) {
+    const st = statusOf(r);
+    const [color, mark] = STATUS_MARK[st];
+    const slash = r.repo.indexOf('/');
+    const name =
+      slash > 0
+        ? `${c.gray(r.repo.slice(0, slash + 1))}${c.white(r.repo.slice(slash + 1))}`
+        : c.white(r.repo);
+    const extra = r.error ? c.red(r.error) : workflowsCell(c, r.workflows);
+    const gate = r.gate || r.error ? '' : c.yellow('  sem gate');
+    lines.push(
+      `   ${c[color](mark)} ${padEnd(name, nameWidth)}  ${c[color](st.padEnd(9))} ${coverageCell(c, r.coverage)}  ${extra}${gate}`,
+    );
+  }
+  lines.push('', ` ${c.gray('─'.repeat(width + 2))}`);
+  if (args.dashboard) lines.push(` ${c.cyan('HTML')}       ${tildePath(args.dashboard)}`);
+  if (args.catalogPath) lines.push(` ${c.cyan('catálogo')}   ${tildePath(args.catalogPath)}`);
+  lines.push(` ${c.cyan('histórico')}  ${tildePath(args.history)}`);
+  lines.push(
+    ` ${c.gray(`${records.length} repos, ${failing} em falha · dados do GitHub via gh, nada lido das pastas locais`)}`,
+  );
+  return lines.join('\n');
+}
+
 function renderHtml(records, now) {
-  const colors = {
-    ok: '#16a34a',
-    falha: '#dc2626',
-    parcial: '#d97706',
-    'sem runs': '#64748b',
-    erro: '#7c3aed',
-  };
+  const statuses = records.map(statusOf);
+  const count = (name) => statuses.filter((st) => st === name).length;
   const rows = records
-    .map((r) => {
-      const st = statusOf(r);
+    .map((r, i) => {
+      const st = statuses[i];
       const cov = r.coverage ? `${Math.round(r.coverage.lines * 10) / 10}%` : 'n/d';
       const alerts =
         r.codeScanningOpen == null && r.dependabotOpen == null
           ? 'n/d'
           : `${r.codeScanningOpen ?? 'n/d'} / ${r.dependabotOpen ?? 'n/d'}`;
       const wfs =
-        (r.workflows || []).map((w) => `${escapeHtml(w.name)}: ${escapeHtml(w.conclusion)}`).join('<br>') ||
-        '—';
-      return `<tr><td>${escapeHtml(r.repo)}</td><td><span class="st" style="background:${colors[st]}">${st}</span></td><td>${r.gate ? 'sim' : 'não'}</td><td>${cov}</td><td>${alerts}</td><td class="wf">${wfs}</td></tr>`;
+        (r.workflows || [])
+          .map((w) =>
+            fleetChip(
+              FAILURES.has(w.conclusion) ? 'fail' : w.conclusion === 'success' ? 'ok' : 'other',
+              w.name,
+            ),
+          )
+          .join(' ') || '—';
+      const repo = r.full
+        ? `<a href="https://github.com/${escapeHtml(r.full)}">${escapeHtml(r.repo)}</a>`
+        : escapeHtml(r.repo);
+      return `<tr class="${STATUS_CLASS[st]}"><td>${repo}</td><td>${fleetChip(STATUS_CLASS[st], st)}</td><td>${r.gate ? 'sim' : 'não'}</td><td class="num">${cov}</td><td class="num">${alerts}</td><td class="wf">${wfs}</td></tr>`;
     })
     .join('\n');
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quality Gate · frota</title><style>
-body{font:14px system-ui,sans-serif;margin:24px;color:#0f172a;background:#f8fafc}h1{font-size:20px}table{border-collapse:collapse;width:100%;background:#fff}th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top}th{color:#64748b;font-size:12px}.st{color:#fff;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600}.wf{font-size:12px;color:#475569}
-@media (prefers-color-scheme:dark){body{background:#0b1020;color:#e2e8f0}table{background:#131a2e}th,td{border-color:#243050}.wf{color:#94a3b8}}
-</style></head><body><h1>Quality Gate · frota</h1><p>Atualizado ${escapeHtml(now.toISOString())}</p>
-<div style="overflow-x:auto"><table><thead><tr><th>Repo</th><th>Situação</th><th>Gate</th><th>Cobertura</th><th>Alertas (CS / Dependabot)</th><th>Workflows</th></tr></thead><tbody>${rows}</tbody></table></div></body></html>`;
+  const cards = [
+    ['Repos', 'other', String(records.length), 'no catálogo'],
+    ['Verdes', count('ok') ? 'ok' : 'other', String(count('ok')), 'todos os workflows ok'],
+    [
+      'Em falha',
+      count('falha') + count('erro') ? 'fail' : 'ok',
+      String(count('falha') + count('erro')),
+      'falha ou inacessível',
+    ],
+    [
+      'Sem gate',
+      records.some((r) => !r.gate) ? 'running' : 'ok',
+      String(records.filter((r) => !r.gate).length),
+      'sem .quality-gate/policy.json',
+    ],
+  ]
+    .map(
+      ([title, cls, value, caption]) =>
+        `<div class="card ${cls}"><div class="card-title">${title}</div><div class="card-value">${value}</div><div class="muted">${caption}</div></div>`,
+    )
+    .join('\n');
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quality Gate · frota</title>
+<style>
+${PAGE_CSS}
+  .wf .chip { margin: 2px 2px 2px 0; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1><span>◈</span> Quality Gate · frota</h1>
+  <div class="where">${records.length} repos</div>
+</header>
+<div class="cards">
+${cards}
+</div>
+<section><h2>Repositórios</h2>
+<table><thead><tr><th>Repo</th><th>Situação</th><th>Gate</th><th>Cobertura</th><th>Alertas (CS / Dependabot)</th><th>Workflows na branch padrão</th></tr></thead>
+<tbody>
+${rows}
+</tbody></table>
+</section>
+<footer>atualizado em ${escapeHtml(now.toLocaleString('pt-BR'))} · <code>qg fleet</code> atualiza</footer>
+</main>
+</body>
+</html>
+`;
 }
 
 function parseArgs(argv) {
@@ -203,12 +354,14 @@ function parseArgs(argv) {
     json: false,
     strict: false,
     dashboard: null,
+    open: false,
     history: defaultHistoryPath(),
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--json') args.json = true;
     else if (arg === '--strict') args.strict = true;
+    else if (arg === '--open') args.open = true;
     else if (arg === '--catalog' || arg === '--dashboard' || arg === '--history') {
       const value = argv[++i];
       if (!value) throw new UsageError(`${arg} precisa de um valor`);
@@ -229,16 +382,29 @@ function main(argv, deps = {}) {
   const now = deps.now || new Date();
   let args;
   let catalog;
+  // `open`: reabre a última página gerada, sem consultar o GitHub.
+  if (argv[0] === 'open') {
+    const file = argv[1] || defaultDashboardPath();
+    if (!fs.existsSync(file)) return { code: 2, out: `${file} ainda não existe; rode qg fleet antes` };
+    (deps.open || openFile)(path.resolve(file));
+    return { code: 0, out: file };
+  }
   try {
     args = parseArgs(argv);
-    catalog = loadCatalog(args.catalog);
+    args.catalogPath = resolveCatalog(args.catalog);
+    catalog = loadCatalog(args.catalogPath);
   } catch (err) {
     const msg = err instanceof UsageError ? err.message : `erro: ${err.message}`;
     return { code: 2, out: msg };
   }
   const records = catalog.repos.map((entry) => collectRepo(catalog.owner, entry, catalog.ignore, exec, now));
   appendHistory(args.history, records);
-  if (args.dashboard) fs.writeFileSync(args.dashboard, renderHtml(records, now), 'utf8');
+  if (args.dashboard) {
+    assertNotTracked(args.dashboard);
+    fs.mkdirSync(path.dirname(path.resolve(args.dashboard)), { recursive: true });
+    fs.writeFileSync(args.dashboard, renderHtml(records, now), 'utf8');
+    if (args.open) (deps.open || openFile)(path.resolve(args.dashboard));
+  }
   const failing = records.filter((r) => statusOf(r) === 'falha').length;
   const out = args.json
     ? JSON.stringify(
@@ -246,8 +412,7 @@ function main(argv, deps = {}) {
         null,
         2,
       )
-    : records.map((r) => `${statusOf(r).padEnd(9)} ${r.repo}${r.gate ? '' : '  (sem gate)'}`).join('\n') +
-      `\n${records.length} repos, ${failing} em falha. Histórico: ${args.history}`;
+    : renderText(records, failing, args, deps.palette || palette(false), deps.width || 60);
   return { code: args.strict && failing > 0 ? 1 : 0, out };
 }
 
@@ -255,6 +420,7 @@ module.exports = {
   defaultExec,
   collectRepo,
   countAlerts,
+  defaultDashboardPath,
   defaultHistoryPath,
   loadCatalog,
   main,
@@ -263,12 +429,14 @@ module.exports = {
   readCoverage,
   readHistory,
   renderHtml,
+  resolveCatalog,
   statusOf,
+  userCatalogPath,
   appendHistory,
 };
 
 if (require.main === module) {
-  const r = main(process.argv.slice(2));
+  const r = main(process.argv.slice(2), { palette: palette(colorEnabled()), width: uiWidth() });
   console.log(r.out);
   process.exitCode = r.code;
 }

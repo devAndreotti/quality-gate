@@ -4,7 +4,20 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { COMMANDS, HELP, main, resolve } = require('./qg.cjs');
+const {
+  COMMANDS,
+  GROUPS,
+  HELP,
+  MENU_ITEMS,
+  main,
+  menuAction,
+  readKey,
+  renderHelp,
+  renderMenu,
+  resolve,
+  runMenu,
+} = require('./qg.cjs');
+const { palette } = require('./lib/console-ui.cjs');
 
 const QG = path.join(__dirname, 'qg.cjs');
 const ROOT = path.join(__dirname, '..');
@@ -23,15 +36,20 @@ test('resolve rejects an unknown command with exit 2 and the help text', () => {
   const r = resolve(['nope'], ROOT);
   assert.equal(r.code, 2);
   assert.match(r.out, /comando desconhecido: nope/);
-  assert.match(r.out, /Uso: qg/);
+  assert.match(r.out, /qg <comando>/);
 });
 
 test('resolve maps every command to its script and default arguments, passing extras through', () => {
   const r = resolve(['pr', '--json'], ROOT);
   assert.equal(r.run.script, path.join(ROOT, 'scripts', 'local-validate.cjs'));
   assert.deepEqual(r.run.args, ['--profile', 'pr', '--json']);
-  assert.deepEqual(resolve(['diff'], ROOT).run.args, ['--base', 'origin/main']);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-base-'));
+  assert.deepEqual(resolve(['diff'], ROOT, tmp).run.args, ['--base', 'origin/main']);
+  assert.deepEqual(resolve(['diff', '--base', 'origin/x'], ROOT, tmp).run.args, ['--base', 'origin/x']);
+  assert.deepEqual(resolve(['snapshot', '--pr', '7'], ROOT, tmp).run.args.slice(0, 1), ['--output']);
+  assert.deepEqual(resolve(['html'], ROOT, tmp).run.args.slice(-1), ['--open']);
   assert.deepEqual(resolve(['coverage'], ROOT).run.args, ['check']);
+  assert.deepEqual(resolve(['coverage', 'update'], ROOT).run.args, ['update']);
   for (const name of Object.keys(COMMANDS)) {
     assert.ok(fs.existsSync(resolve([name], ROOT).run.script), `script de ${name} existe`);
   }
@@ -74,4 +92,151 @@ test('e2e: qg secrets runs the scanner in a clean repo and exits 0', () => {
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /PASSED/);
+});
+
+test('every command in the help groups exists, hotkeys are unique, and init stays out of the menu', () => {
+  const items = GROUPS.flatMap((group) => group.items);
+  for (const item of items) assert.ok(COMMANDS[item.name], `comando ${item.name}`);
+  assert.equal(new Set(items.map((item) => item.key)).size, items.length);
+  assert.ok(!MENU_ITEMS.some((item) => item.name === 'init'));
+});
+
+test('menuAction moves with arrows (wrapping), runs by Enter or hotkey, and quits', () => {
+  const last = MENU_ITEMS.length - 1;
+  assert.deepEqual(menuAction({ name: 'up' }, 0), { move: last });
+  assert.deepEqual(menuAction({ name: 'down' }, last), { move: 0 });
+  assert.equal(menuAction({ name: 'return' }, 0).run, MENU_ITEMS[0]);
+  assert.equal(menuAction({ name: 's' }, 0).run.name, 'secrets');
+  assert.ok(menuAction({ name: 'q' }, 0).quit);
+  assert.ok(menuAction({ name: 'c', ctrl: true }, 0).quit);
+  assert.ok(menuAction({ sequence: '?' }, 0).help);
+  assert.equal(menuAction({ name: 'z' }, 0), null);
+});
+
+test('renderMenu marks the selected item and lists only menu items', () => {
+  const out = renderMenu(palette(false), ROOT, { project: 'demo', branch: 'feat/x', base: 'dev' }, 1);
+  assert.ok(out.includes(`❯ [ ${MENU_ITEMS[1].key} ] ${MENU_ITEMS[1].name}`));
+  assert.match(out, /demo · feat\/x → dev/);
+  assert.doesNotMatch(out, /\[ i \] init/);
+});
+
+test('baseBranch prefers policy.install.branches, then origin/HEAD, then main', () => {
+  const { baseBranch } = require('./lib/base-branch.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-base-'));
+  assert.equal(baseBranch(dir, { gitDefault: () => null }), 'main');
+  assert.equal(baseBranch(dir, { gitDefault: () => 'trunk' }), 'trunk');
+  fs.mkdirSync(path.join(dir, '.quality-gate'));
+  fs.writeFileSync(path.join(dir, '.quality-gate', 'policy.json'), '{"install":{"branches":["dev","main"]}}');
+  assert.equal(baseBranch(dir, { gitDefault: () => 'trunk' }), 'dev');
+});
+
+test('palette paints only when enabled, and colorEnabled honors NO_COLOR and FORCE_COLOR', () => {
+  const { colorEnabled, displayWidth } = require('./lib/console-ui.cjs');
+  assert.equal(palette(false).red('x'), 'x');
+  assert.notEqual(palette(true).red('x'), 'x');
+  assert.equal(displayWidth(palette(true).red('abc')), 3);
+  assert.equal(colorEnabled({ isTTY: true }, { NO_COLOR: '1' }), false);
+  assert.equal(colorEnabled({ isTTY: false }, { FORCE_COLOR: '1' }), true);
+  assert.equal(colorEnabled({ isTTY: true }, {}), true);
+});
+
+test('runMenu navigates, runs the chosen command, shows help and quits with the last exit code', async () => {
+  const { EventEmitter } = require('node:events');
+  const keys = [
+    { name: 'down' },
+    { name: 'z' },
+    { name: 'return' },
+    { name: 'x' },
+    { sequence: '?' },
+    { name: 'x' },
+    { name: 's' },
+    { name: 'q' },
+  ];
+  let out = '';
+  const ran = [];
+  const code = await runMenu(
+    { stdin: new EventEmitter(), stdout: { isTTY: false, write: (text) => (out += text) } },
+    {
+      root: ROOT,
+      info: { project: 'demo', branch: 'b', base: 'dev' },
+      nextKey: async () => keys.shift(),
+      run: (argv) => {
+        ran.push(argv[0]);
+        return { code: argv[0] === 'secrets' ? 4 : 0 };
+      },
+    },
+  );
+  assert.deepEqual(ran, [MENU_ITEMS[1].name, 'secrets']);
+  assert.equal(code, 4);
+  assert.match(out, /✔ terminou/);
+  assert.match(out, /✖ saiu com código 4/);
+  assert.match(out, /qg <comando>/, 'mostrou a ajuda');
+  const quitAtMenu = await runMenu(
+    { stdin: new EventEmitter(), stdout: { write() {} } },
+    { root: ROOT, info: {}, nextKey: async () => ({ name: 'escape' }), run: () => ({ code: 0 }) },
+  );
+  assert.equal(quitAtMenu, 0);
+});
+
+test('readKey toggles raw mode around a single keypress', async () => {
+  const { EventEmitter } = require('node:events');
+  const stdin = new EventEmitter();
+  const modes = [];
+  stdin.setRawMode = (on) => modes.push(on);
+  stdin.resume = () => {};
+  stdin.pause = () => {};
+  const pending = readKey(stdin);
+  stdin.emit('keypress', 'a', { name: 'a' });
+  assert.deepEqual(await pending, { name: 'a', sequence: 'a' });
+  assert.deepEqual(modes, [true, false]);
+});
+
+test('renderMenu shows the status line and the last command result; help lists init', () => {
+  const c = palette(false);
+  const info = { project: 'demo', branch: 'b', base: 'dev' };
+  const ok = renderMenu(c, ROOT, info, 0, {
+    width: 80,
+    status: 'ratchet ✔ 5/5',
+    last: { name: 'doctor', code: 0 },
+  });
+  assert.match(ok, /ratchet ✔ 5\/5/);
+  assert.match(ok, /último: doctor ✔/);
+  assert.match(renderMenu(c, ROOT, info, 0, { last: { name: 'pr', code: 2 } }), /último: pr ✖ 2/);
+  assert.match(renderHelp(c, ROOT, info, 80), /\[ i \] init/);
+});
+
+test('qg help <comando> details a command; unknown names get a typo suggestion', () => {
+  assert.match(resolve(['help', 'diff'], ROOT).out, /qg diff --base origin\/main/);
+  assert.equal(resolve(['help', 'nada'], ROOT).code, 2);
+  const typo = resolve(['docter'], ROOT);
+  assert.equal(typo.code, 2);
+  assert.match(typo.out, /Você quis dizer qg doctor\?/);
+  const { suggest } = require('./qg.cjs');
+  assert.equal(suggest('xyzzyq'), null);
+  const { DETAILS } = require('./qg.cjs');
+  for (const name of Object.keys(COMMANDS)) assert.ok(DETAILS[name], `ajuda de ${name}`);
+});
+
+test('locate prefers the project copy, warns when stale, blocks without the gate', () => {
+  const { locate } = require('./qg.cjs');
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-loc-'));
+  const exec = (cwd, cmd, args) => (args[0] === 'rev-parse' && args[1] === 'HEAD' ? 'bbbbbbbcafe' : project);
+  assert.match(locate('coverage', project, ROOT, exec, {}).block, /não tem o quality gate instalado/);
+  assert.deepEqual(locate('secrets', project, ROOT, exec, {}), {});
+  assert.deepEqual(locate('init', project, ROOT, exec, {}), {});
+  fs.mkdirSync(path.join(project, 'scripts'));
+  fs.mkdirSync(path.join(project, '.quality-gate'));
+  fs.writeFileSync(path.join(project, 'scripts', 'qg.cjs'), '');
+  fs.writeFileSync(path.join(project, '.quality-gate', 'policy.json'), '{}');
+  fs.writeFileSync(path.join(project, '.quality-gate', 'VERSION'), '1.0.0\ncommit aaaaaaa\n');
+  const stale = locate('coverage', project, ROOT, exec, {});
+  assert.equal(stale.delegate, path.join(project, 'scripts', 'qg.cjs'));
+  assert.match(stale.warn, /aaaaaaa.*bbbbbbb/);
+  fs.writeFileSync(path.join(project, '.quality-gate', 'VERSION'), '1.0.0\ncommit bbbbbbb\n');
+  assert.equal(locate('coverage', project, ROOT, exec, {}).warn, null);
+  assert.deepEqual(locate('coverage', project, ROOT, exec, { QG_USE_CHECKOUT: '1' }), {});
+  assert.deepEqual(
+    locate('coverage', ROOT, ROOT, () => ROOT, {}),
+    {},
+  );
 });

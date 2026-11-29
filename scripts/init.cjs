@@ -225,6 +225,23 @@ function updateGitignore(projectRoot, dryRun) {
   return missing;
 }
 
+// Script "qg" no package.json: `yarn qg` / `npm run qg` sem caminho nem atalho pessoal.
+// Não mexe se já existir; mantém a ordem das chaves, a indentação e o fim de linha.
+function addPackageScript(projectRoot, dryRun) {
+  const file = path.join(projectRoot, 'package.json');
+  if (!fs.existsSync(file)) return 'sem package.json';
+  const text = fs.readFileSync(file, 'utf8');
+  const pkg = JSON.parse(text);
+  if (pkg.scripts?.qg) return 'já tem o script qg';
+  pkg.scripts = { ...pkg.scripts, qg: 'node scripts/qg.cjs' };
+  if (!dryRun) {
+    const indent = text.match(/^[ \t]+(?=")/m)?.[0] || '  ';
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    fs.writeFileSync(file, `${JSON.stringify(pkg, null, indent).replace(/\n/g, eol)}${eol}`);
+  }
+  return 'adiciona o script qg (yarn qg, npm run qg)';
+}
+
 function captureBaseline(projectRoot, dryRun) {
   if (fs.existsSync(path.join(projectRoot, 'scripts', 'baseline.json'))) {
     return 'mantido';
@@ -305,6 +322,7 @@ function runInit(options = {}) {
     step: '.gitignore',
     detail: ignored.length ? `adiciona ${ignored.join(', ')}` : 'já configurado',
   });
+  steps.push({ step: 'package.json', detail: addPackageScript(projectRoot, dryRun) });
   steps.push({
     step: 'Baseline',
     detail: options.skipBaseline ? 'pulado' : captureBaseline(projectRoot, dryRun),
@@ -324,7 +342,9 @@ function printResult(result) {
   for (const step of result.steps) {
     console.log(`  ${step.step.padEnd(18)} ${oneLine(step.detail)}`);
   }
-  console.log('\nPróximo: revise o diff (git status), rode `node scripts/qg.cjs doctor` e commite.');
+  console.log(
+    '\nPróximo: revise o diff (git status), rode `yarn qg doctor` (ou `node scripts/qg.cjs doctor`) e commite.',
+  );
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -347,4 +367,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { main, oneLine, parseArgs, runInit, templateFiles };
+module.exports = { addPackageScript, main, oneLine, parseArgs, runInit, templateFiles };

@@ -5,17 +5,20 @@
  * scripts/dashboard.cjs não tem modo --json nem de exportação; só renderiza no
  * terminal em loop. Por isso este script usa o mesmo coletor (collectState
  * exportado por dashboard.cjs) e escreve um HTML autocontido em
- * `dashboard/index.html`. Caminhos absolutos da máquina são removidos do
+ * `.quality-gate/reports/dashboard.html` (ignorado pelo git; recusa caminho versionado). Caminhos absolutos da máquina são removidos do
  * conteúdo antes de gravar, para o artefato poder ser publicado.
  *
- * Uso: node scripts/dashboard-publish.cjs [--root <repo>] [--out <arquivo.html>]
+ * Uso: node scripts/dashboard-publish.cjs [--root <repo>] [--out <arquivo.html>] [--open]
  */
+const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { collectState } = require('./dashboard.cjs');
+const { collectState, parseRepoSlug } = require('./dashboard.cjs');
+const { PAGE_CSS, assertNotTracked } = require('./lib/html-theme.cjs');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
+const REPORT_PATH = path.join('.quality-gate', 'reports', 'dashboard.html');
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -45,6 +48,10 @@ function scrubPaths(text, root) {
     .replace(/[A-Za-z]:\\[^\s'"`<>)]*/g, '<caminho>');
 }
 
+function chip(cls, label) {
+  return `<span class="chip ${cls}">${escapeHtml(label)}</span>`;
+}
+
 function renderRatchet(ratchet, root) {
   if (!ratchet) return '<p class="muted">scripts/quality-gate.js não encontrado neste projeto.</p>';
   if (ratchet.error) return `<p class="warn">${escapeHtml(scrubPaths(ratchet.error, root))}</p>`;
@@ -53,11 +60,10 @@ function renderRatchet(ratchet, root) {
   const body = rows
     .map((row) => {
       const cls = row.passed ? 'ok' : 'fail';
-      const label = row.passed ? 'passou' : 'falhou';
       return (
         `<tr class="${cls}"><td>${escapeHtml(`${row.group}/${row.metric}`)}</td>` +
-        `<td>${escapeHtml(row.baseline)}</td><td>${escapeHtml(row.current)}</td>` +
-        `<td>${escapeHtml(row.delta)}</td><td>${label}</td></tr>`
+        `<td class="num">${escapeHtml(row.baseline)}</td><td class="num"><strong>${escapeHtml(row.current)}</strong></td>` +
+        `<td class="num">${escapeHtml(row.delta)}</td><td>${chip(cls, row.passed ? 'passou' : 'falhou')}</td></tr>`
       );
     })
     .join('\n');
@@ -67,49 +73,48 @@ function renderRatchet(ratchet, root) {
   );
 }
 
+const MERGE_LABELS = { ready: ['ok', 'pronto'], ready_with_advisory: ['running', 'com avisos'] };
+
 function renderSnapshot(snapshot, root) {
-  if (!snapshot) return '<p class="muted">Nenhum snapshot de PR salvo.</p>';
+  if (!snapshot) return '<p class="muted">Nenhum snapshot de PR salvo. Rode <code>qg snapshot</code>.</p>';
   const merge = snapshot.merge || {};
-  const status =
-    merge.status === 'ready' ? 'pronto' : merge.status === 'ready_with_advisory' ? 'com avisos' : 'bloqueado';
+  const [cls, label] = MERGE_LABELS[merge.status] || ['fail', 'bloqueado'];
   const blockers = (merge.blockers || [])
     .map((b) => `<li>${escapeHtml(scrubPaths(b.message, root))}</li>`)
     .join('');
   return (
-    `<p>#${escapeHtml(snapshot.pr?.number ?? '?')} ${escapeHtml(scrubPaths(snapshot.pr?.title ?? '', root))}</p>` +
-    `<p>Situação para merge: <strong>${status}</strong></p>` +
-    (blockers ? `<ul>${blockers}</ul>` : '')
+    `<p class="pr-title">#${escapeHtml(snapshot.pr?.number ?? '?')} ${escapeHtml(scrubPaths(snapshot.pr?.title ?? '', root))}</p>` +
+    `<p>Situação para merge: ${chip(cls, label)}</p>` +
+    (blockers ? `<ul class="blockers">${blockers}</ul>` : '')
   );
 }
 
-function renderChecks(checks) {
+function checkClass(check) {
+  if (check.status !== 'completed') return ['running', 'em andamento'];
+  if (check.conclusion === 'success') return ['ok', 'ok'];
+  if (['failure', 'timed_out', 'startup_failure', 'action_required'].includes(check.conclusion)) {
+    return ['fail', 'falha'];
+  }
+  return ['other', check.conclusion || 'desconhecido'];
+}
+
+function renderChecks(checks, base = 'main') {
   if (!checks) return '<p class="muted">Checks indisponíveis.</p>';
   if (checks.error) return `<p class="warn">${escapeHtml(checks.error)}</p>`;
   const counts = checks.counts || {};
   const summary =
-    `<p>Commit <code>${escapeHtml(String(checks.sha).slice(0, 7))}</code> do main · ` +
+    `<p>Commit <code>${escapeHtml(String(checks.sha).slice(0, 7))}</code> de ${escapeHtml(base)} · ` +
     `<span class="ok">${counts.ok ?? 0} ok</span> · <span class="fail">${counts.fail ?? 0} falha</span> · ` +
-    `<span class="muted">${counts.running ?? 0} em andamento</span> · ${counts.other ?? 0} outros</p>`;
+    `<span class="warn">${counts.running ?? 0} em andamento</span> · ${counts.other ?? 0} outros</p>`;
   if (!checks.checks?.length) return summary + '<p class="muted">Nenhum check reportado ainda.</p>';
   const rows = checks.checks
     .map((check) => {
-      let cls = 'other';
-      let label = check.conclusion || 'desconhecido';
-      if (check.status !== 'completed') {
-        cls = 'running';
-        label = 'em andamento';
-      } else if (check.conclusion === 'success') {
-        cls = 'ok';
-        label = 'ok';
-      } else if (['failure', 'timed_out', 'startup_failure', 'action_required'].includes(check.conclusion)) {
-        cls = 'fail';
-        label = 'falha';
-      }
+      const [cls, label] = checkClass(check);
       const name =
         check.url && /^https:\/\/github\.com\//.test(check.url)
           ? `<a href="${escapeHtml(check.url)}">${escapeHtml(check.name)}</a>`
           : escapeHtml(check.name);
-      return `<tr class="${cls}"><td>${name}</td><td>${escapeHtml(label)}</td></tr>`;
+      return `<tr class="${cls}"><td>${name}</td><td>${chip(cls, label)}</td></tr>`;
     })
     .join('\n');
   return (
@@ -118,9 +123,40 @@ function renderChecks(checks) {
   );
 }
 
+// Cartões do topo: ratchet, CI e PR, cada um com número grande e cor da situação.
+function renderCards(state) {
+  const rows = state.ratchet?.rows || [];
+  const passed = rows.filter((row) => row.passed).length;
+  const ratchet = rows.length
+    ? [passed === rows.length ? 'ok' : 'fail', `${passed}/${rows.length}`, 'métricas passando']
+    : ['other', '—', 'sem métricas'];
+  const counts = state.checks?.counts;
+  const total = state.checks?.checks?.length || 0;
+  let ci = ['other', '—', counts ? 'nenhum check na base' : 'CI indisponível'];
+  if (counts && total) {
+    const cls = counts.fail ? 'fail' : counts.running ? 'running' : 'ok';
+    ci = [cls, `${counts.ok ?? 0}/${total}`, 'checks ok na base'];
+  }
+  const merge = state.snapshot?.merge;
+  const [prCls, prLabel] = merge ? MERGE_LABELS[merge.status] || ['fail', 'bloqueado'] : ['other', '—'];
+  const pr = [prCls, prLabel, state.snapshot ? `PR #${state.snapshot.pr?.number ?? '?'}` : 'sem snapshot'];
+  return [
+    ['Ratchet', ratchet],
+    ['CI', ci],
+    ['PR', pr],
+  ]
+    .map(
+      ([title, [cls, value, caption]]) =>
+        `<div class="card ${cls}"><div class="card-title">${title}</div>` +
+        `<div class="card-value">${escapeHtml(value)}</div><div class="muted">${escapeHtml(caption)}</div></div>`,
+    )
+    .join('\n');
+}
+
 function buildHtml(state, root) {
-  const generatedAt = state.now instanceof Date ? state.now.toISOString() : new Date().toISOString();
-  const repoName = path.basename(root);
+  const generatedAt = state.now instanceof Date ? state.now : new Date();
+  const base = state.base || 'main';
+  const repoName = parseRepoSlug(state.remote) || path.basename(root);
   return `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -128,75 +164,97 @@ function buildHtml(state, root) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Quality Gate Dashboard</title>
 <style>
-  :root { color-scheme: light dark; --fg: #1d1f23; --bg: #ffffff; --muted: #6b7280; --ok: #15803d; --fail: #b91c1c; --warn: #b45309; }
-  @media (prefers-color-scheme: dark) { :root { --fg: #e5e7eb; --bg: #111418; --muted: #9ca3af; } }
-  body { margin: 0; padding: 16px; font: 15px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
-  h1 { font-size: 1.4em; margin: 0 0 4px; }
-  h2 { font-size: 1.1em; border-bottom: 1px solid var(--muted); padding-bottom: 4px; margin-top: 24px; }
-  table { border-collapse: collapse; width: 100%; overflow-x: auto; display: block; }
-  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #8884; }
-  tr.ok td:last-child { color: var(--ok); }
-  tr.running td:last-child { color: var(--warn); }
-  .ok { color: var(--ok); }
-  .fail { color: var(--fail); }
-  tr.fail td:last-child { color: var(--fail); }
-  .muted { color: var(--muted); }
-  .warn { color: var(--warn); }
-</style>
+${PAGE_CSS}</style>
 </head>
 <body>
-<h1>Quality Gate Dashboard</h1>
-<p class="muted">Repositório ${escapeHtml(repoName)} · gerado em ${escapeHtml(generatedAt)}</p>
+<main>
+<header>
+  <h1><span>◈</span> Quality Gate · ${escapeHtml(repoName)}</h1>
+  <div class="where"><b>${escapeHtml(state.branch || 'desconhecida')}</b> → <i>${escapeHtml(base)}</i></div>
+</header>
 
-<h2>Estado</h2>
-<ul>
-  <li>Branch: ${escapeHtml(state.branch || 'desconhecida')}</li>
-  <li>Token de API: ${escapeHtml(state.tokenEnv)}</li>
-</ul>
+<div class="cards">
+${renderCards(state)}
+</div>
 
-<h2>Checagens (último commit do main)</h2>
-${renderChecks(state.checks)}
-
-<h2>Ratchet</h2>
+<section><h2>Ratchet</h2>
 ${renderRatchet(state.ratchet, root)}
+</section>
 
-<h2>PR (último snapshot local)</h2>
+<section><h2>CI · último commit de ${escapeHtml(base)}</h2>
+${renderChecks(state.checks, base)}
+</section>
+
+<section><h2>PR · último snapshot</h2>
 ${renderSnapshot(state.snapshot, root)}
+</section>
+
+<footer>gerado em ${escapeHtml(generatedAt.toLocaleString('pt-BR'))} · token de API: ${escapeHtml(state.tokenEnv)} · <code>qg html</code> atualiza</footer>
+</main>
 </body>
 </html>
 `;
 }
 
+// Abre o arquivo no navegador padrão, sem esperar.
+function openCommand(file, platform = process.platform) {
+  if (platform === 'win32') return ['explorer.exe', [file]];
+  if (platform === 'darwin') return ['open', [file]];
+  return ['xdg-open', [file]];
+}
+
+function openFile(file, spawn = childProcess.spawn) {
+  const [cmd, args] = openCommand(file);
+  // Abridor do sistema com o caminho absoluto que o próprio usuário escolheu.
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' }); // NOSONAR
+  child.on?.('error', () => {});
+  child.unref?.();
+}
+
 function parseArgs(argv) {
-  const opts = { root: DEFAULT_ROOT, out: null };
+  const opts = { root: DEFAULT_ROOT, out: null, open: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--root') opts.root = path.resolve(argv[++i] || '');
     else if (arg === '--out') opts.out = path.resolve(argv[++i] || '');
+    else if (arg === '--open') opts.open = true;
     else throw new Error(`argumento desconhecido: ${arg}`);
   }
-  opts.out = opts.out || path.join(opts.root, 'dashboard', 'index.html');
+  opts.out = opts.out || path.join(opts.root, REPORT_PATH);
   return opts;
 }
 
+/** @param {{ root?: string, out?: string }} [options] */
 function publishDashboard({ root = DEFAULT_ROOT, out } = {}) {
   const resolvedRoot = path.resolve(root);
-  const target = out ? path.resolve(out) : path.join(resolvedRoot, 'dashboard', 'index.html');
+  const target = out ? path.resolve(out) : path.join(resolvedRoot, REPORT_PATH);
+  assertNotTracked(target);
   const state = collectState(resolvedRoot);
   const html = buildHtml(state, resolvedRoot);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, html, 'utf8');
+  // --out vem de quem roda o CLI local; assertNotTracked já recusou caminho versionado.
+  fs.mkdirSync(path.dirname(target), { recursive: true }); // NOSONAR
+  fs.writeFileSync(target, html, 'utf8'); // NOSONAR
   return target;
 }
 
 if (require.main === module) {
   try {
-    const written = publishDashboard(parseArgs(process.argv.slice(2)));
+    const opts = parseArgs(process.argv.slice(2));
+    const written = publishDashboard(opts);
     console.log(`Dashboard gerado: ${path.relative(process.cwd(), written) || written}`);
+    if (opts.open) openFile(written);
   } catch (error) {
     console.error(`dashboard-publish: ${error.message}`);
     process.exit(1);
   }
 }
 
-module.exports = { buildHtml, publishDashboard, renderChecks, scrubPaths };
+module.exports = {
+  buildHtml,
+  openCommand,
+  openFile,
+  publishDashboard,
+  renderCards,
+  renderChecks,
+  scrubPaths,
+};

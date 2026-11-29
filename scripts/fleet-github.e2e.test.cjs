@@ -71,10 +71,10 @@ test('e2e: collects every repo through the real CLI, prints a summary and writes
   const env = setup(CATALOG);
   const r = run(env, ['--catalog', env.catalogFile, '--history', env.history, '--dashboard', env.dashboard]);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /falha +ok/);
-  assert.match(r.stdout, /erro +bad/);
-  assert.match(r.stdout, /ok +ok2\n/);
-  assert.match(r.stdout, /sem runs +nogate +\(sem gate\)/);
+  assert.match(r.stdout, /✖ ok +falha .*✖ 1 +CI/);
+  assert.match(r.stdout, /✖ bad +erro /);
+  assert.match(r.stdout, /✔ ok2 +ok .*91\.3%/);
+  assert.match(r.stdout, /○ nogate +sem runs .*sem gate/);
   assert.match(r.stdout, /4 repos, 1 em falha/);
   const lines = fs.readFileSync(env.history, 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(lines.length, 4);

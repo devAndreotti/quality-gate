@@ -342,3 +342,23 @@ test('doctor trata policy ilegível como instalação completa; readPackageScrip
   write(root, 'package.json', '{ quebrado');
   assert.deepEqual(readPackageScripts(root), {});
 });
+
+test('addPackageScript adds "qg" once, keeping key order, indentation and CRLF', () => {
+  const { addPackageScript } = require('./init.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-pkg-'));
+  assert.equal(addPackageScript(dir, false), 'sem package.json');
+  const file = path.join(dir, 'package.json');
+  fs.writeFileSync(
+    file,
+    '{\r\n    "name": "x",\r\n    "scripts": {\r\n        "test": "jest"\r\n    },\r\n    "z": 1\r\n}\r\n',
+  );
+  assert.match(addPackageScript(dir, true), /adiciona/);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /qg/, 'dry-run não grava');
+  addPackageScript(dir, false);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.deepEqual(Object.keys(JSON.parse(text)), ['name', 'scripts', 'z']);
+  assert.equal(JSON.parse(text).scripts.qg, 'node scripts/qg.cjs');
+  assert.match(text, /\r\n {8}"qg"/);
+  assert.equal(addPackageScript(dir, false), 'já tem o script qg');
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+});

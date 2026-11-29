@@ -138,6 +138,15 @@ Rodar o `init` de novo atualiza os scripts e reaproveita as opções gravadas em
 Se o projeto já tiver um arquivo com o mesmo nome de um script do gate, o init para e lista os conflitos (`--force` sobrescreve).
 No PowerShell: `qg-init -Company -RunsOn self-hosted,<label> -Branches dev,main`.
 
+No projeto instalado, `node scripts/qg.cjs` sem argumentos abre um menu interativo (↑/↓ ou a letra do atalho, `q` sai).
+`qg help` lista os comandos e `qg help <comando>` detalha um deles. Num projeto com o gate instalado, `yarn qg <comando>` (ou `npm run qg`) roda a cópia do projeto; o `qg` de um checkout do gate repassa para ela e avisa se estiver desatualizada. `qg dashboard` é o painel ao vivo no terminal (`h` abre o HTML), `qg html` gera
+`.quality-gate/reports/dashboard.html` e abre no navegador, e `qg snapshot` grava o estado do PR da branch atual.
+`qg diff` e o painel comparam com a primeira branch de `policy.install.branches` (a branch base dos PRs).
+`qg fleet` mostra vários repos no terminal e em `~/.local/share/quality-gate/fleet.html` (fora de qualquer repo, nunca vai para um commit). Os dados vêm do GitHub via `gh`, não das pastas locais. O catálogo vem de
+`.quality-gate/fleet-github.json` no projeto ou, se não existir, de `~/.config/quality-gate/fleet-github.json`;
+os repos podem ser `owner/nome`. Visual: a largura acompanha o terminal (`QG_WIDTH` força), `NO_COLOR` desliga
+as cores e `QG_NERD=1` liga os ícones Nerd Font.
+
 ### 2. Variáveis de ambiente
 
 | Variável | Descrição | Exemplo |

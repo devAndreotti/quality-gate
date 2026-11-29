@@ -49,6 +49,9 @@ test('console-ui displayWidth: caracteres logo antes e depois de cada faixa de e
   assert.equal(width(0x2600), 2);
   assert.equal(width(0x27bf), 2);
   assert.equal(width(0x27c0), 1);
+  // Marcas de texto do bloco ocupam uma coluna.
+  assert.equal(width(0x2714), 1);
+  assert.equal(width(0x2716), 1);
 
   // Setas e simbolos diversos U+2B00..U+2BFF (largura 2).
   assert.equal(width(0x2aff), 1);

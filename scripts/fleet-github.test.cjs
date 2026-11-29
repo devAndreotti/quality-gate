@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -226,7 +227,7 @@ test('renderHtml escapes names and shows status, gate, coverage and alerts', () 
   assert.match(html, />91\.3%</);
   assert.match(html, /2 \/ n\/d/);
   assert.match(html, /erro/);
-  assert.match(html, /<td>n\/d<\/td>/);
+  assert.match(html, /<td class="num">n\/d<\/td>/);
 });
 
 test('parseArgs reads flags and rejects unknown ones and flags without values', () => {
@@ -291,8 +292,8 @@ test('main collects, writes history and dashboard, and honours --json and --stri
   const dash = path.join(dir, 'd.html');
   const text = main(['--catalog', catalog, '--history', history, '--dashboard', dash], { exec, now: NOW });
   assert.equal(text.code, 0);
-  assert.match(text.out, /falha +a/);
-  assert.match(text.out, /erro +b/);
+  assert.match(text.out, /✖ a +falha/);
+  assert.match(text.out, /✖ b +erro/);
   assert.match(text.out, /2 repos, 1 em falha/);
   assert.equal(readHistory(history).length, 2);
   assert.match(fs.readFileSync(dash, 'utf8'), /Quality Gate · frota/);
@@ -303,4 +304,84 @@ test('main collects, writes history and dashboard, and honours --json and --stri
 
 test('defaultExec runs a command and returns its trimmed output, without touching the network', () => {
   assert.equal(defaultExec(process.execPath, ['-e', 'process.stdout.write("  ok  ")']), 'ok');
+});
+
+test('parseCatalog accepts owner/name entries without a top-level owner, and collectRepo uses them', () => {
+  const c = parseCatalog({ repos: ['a/x', { name: 'b/y' }] });
+  assert.equal(c.owner, '');
+  const calls = [];
+  const r = collectRepo(
+    c.owner,
+    c.repos[0],
+    [],
+    (cmd, args) => {
+      calls.push(args.join(' '));
+      return null;
+    },
+    NOW,
+  );
+  assert.equal(r.full, 'a/x');
+  assert.match(calls[0], /repos\/a\/x/);
+  assert.throws(() => parseCatalog({ repos: ['solto'] }), /sem "owner"/);
+});
+
+test('resolveCatalog falls back to the user catalog only when the project default is missing', () => {
+  const { resolveCatalog, userCatalogPath } = require('./fleet-github.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-cfg-'));
+  const env = { XDG_CONFIG_HOME: dir };
+  assert.equal(resolveCatalog('outro.json', env), 'outro.json');
+  assert.equal(resolveCatalog('.quality-gate/fleet-github.json', env), '.quality-gate/fleet-github.json');
+  fs.mkdirSync(path.dirname(userCatalogPath(env)), { recursive: true });
+  fs.writeFileSync(userCatalogPath(env), '{}');
+  assert.equal(resolveCatalog('.quality-gate/fleet-github.json', env), userCatalogPath(env));
+});
+
+test('main writes the dashboard and opens it with --open', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-open-'));
+  const catalog = path.join(dir, 'c.json');
+  fs.writeFileSync(catalog, JSON.stringify({ owner: 'o', repos: ['x'] }));
+  const opened = [];
+  const out = path.join(dir, 'sub', 'f.html');
+  const r = main(
+    ['--catalog', catalog, '--dashboard', out, '--open', '--history', path.join(dir, 'h.jsonl')],
+    {
+      exec: () => {
+        throw new Error('offline');
+      },
+      now: NOW,
+      open: (file) => opened.push(file),
+    },
+  );
+  assert.equal(r.code, 0);
+  assert.ok(fs.existsSync(out));
+  assert.deepEqual(opened, [path.resolve(out)]);
+});
+
+test('fleet HTML defaults to the user data dir, next to the history, never inside a repo', () => {
+  const { defaultDashboardPath, defaultHistoryPath } = require('./fleet-github.cjs');
+  const env = { XDG_DATA_HOME: path.join(os.tmpdir(), 'dados') };
+  assert.equal(path.dirname(defaultDashboardPath(env)), path.dirname(defaultHistoryPath(env)));
+  assert.equal(path.basename(defaultDashboardPath(env)), 'fleet.html');
+  const { resolve } = require('./qg.cjs');
+  assert.ok(!resolve(['fleet'], path.join(__dirname, '..'), os.tmpdir()).run.args[1].startsWith(os.tmpdir()));
+});
+
+test('fleet open reopens the last page without querying GitHub', () => {
+  const opened = [];
+  const exec = () => assert.fail('não consulta o GitHub');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qg-open-')), 'fleet.html');
+  assert.equal(main(['open', file], { exec, open: (f) => opened.push(f) }).code, 2);
+  fs.writeFileSync(file, '<html>');
+  assert.equal(main(['open', file], { exec, open: (f) => opened.push(f) }).code, 0);
+  assert.deepEqual(opened, [path.resolve(file)]);
+});
+
+test('assertNotTracked refuses HTML inside a repo unless the path is git-ignored', () => {
+  const { assertNotTracked } = require('./lib/html-theme.cjs');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-track-'));
+  childProcess.execFileSync('git', ['init', '-q', repo]);
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'reports/\n');
+  assert.throws(() => assertNotTracked(path.join(repo, 'dashboard', 'index.html')), /não está no .gitignore/);
+  assert.doesNotThrow(() => assertNotTracked(path.join(repo, 'reports', 'x.html')));
+  assert.doesNotThrow(() => assertNotTracked(path.join(os.tmpdir(), 'qg-fora', 'x.html')));
 });

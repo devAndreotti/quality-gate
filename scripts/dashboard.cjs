@@ -16,7 +16,19 @@
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { renderHeaderBox, renderSection, padEnd } = require('./lib/console-ui.cjs');
+const { baseBranch } = require('./lib/base-branch.cjs');
+const {
+  bar,
+  colorEnabled,
+  heading,
+  hotkeys,
+  padEnd,
+  palette,
+  renderBox,
+  spread,
+  truncate,
+  uiWidth,
+} = require('./lib/console-ui.cjs');
 
 const REFRESH_MS = 5000;
 
@@ -54,13 +66,13 @@ function summarizeChecks(checks) {
   return counts;
 }
 
-// Último resultado de cada check do commit mais recente do origin/main, via gh api.
+// Último resultado de cada check do commit mais recente da branch base no origin, via gh api.
 // Nunca lança: sem gh, sem login ou sem remoto GitHub, devolve { error }.
-function collectChecks(root, remote, exec = sh) {
+function collectChecks(root, remote, exec = sh, base = 'main') {
   const slug = parseRepoSlug(remote);
   if (!slug) return { error: 'remoto GitHub não identificado' };
-  const sha = exec('git', ['rev-parse', 'origin/main'], root);
-  if (!sha) return { error: 'origin/main não encontrado (rode git fetch)' };
+  const sha = exec('git', ['rev-parse', `origin/${base}`], root);
+  if (!sha) return { error: `origin/${base} não encontrado (rode git fetch)` };
   const raw = exec(
     'gh',
     [
@@ -82,11 +94,8 @@ function collectChecks(root, remote, exec = sh) {
   return { sha, checks, counts: summarizeChecks(checks) };
 }
 
-function collectState(root) {
-  const branch = sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], root);
-  const remote = sh('git', ['remote', 'get-url', 'origin'], root);
-  const tokenEnv = process.env.GITHUB_TOKEN || process.env.GH_TOKEN ? 'sim' : 'nao';
-
+// Ratchet e snapshot do PR: só arquivos locais, sem rede (o menu do qg usa no cabeçalho).
+function collectLocal(root) {
   let ratchet = null;
   const gateJsPath = path.join(root, 'scripts', 'quality-gate.js');
   if (fs.existsSync(gateJsPath)) {
@@ -106,95 +115,203 @@ function collectState(root) {
     snapshot = readJSON(snapshotPath);
     snapshotAge = fs.statSync(snapshotPath).mtime;
   }
+  return { ratchet, snapshot, snapshotAge };
+}
 
-  const checks = collectChecks(root, remote);
-  return { branch, remote, tokenEnv, ratchet, snapshot, snapshotAge, checks, now: new Date() };
+function collectState(root) {
+  const branch = sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], root);
+  const remote = sh('git', ['remote', 'get-url', 'origin'], root);
+  const tokenEnv = process.env.GITHUB_TOKEN || process.env.GH_TOKEN ? 'sim' : 'nao';
+  const base = baseBranch(root);
+  const checks = collectChecks(root, remote, sh, base);
+  return { branch, base, remote, tokenEnv, ...collectLocal(root), checks, now: new Date() };
 }
 
 function formatAge(date) {
   if (!date) return null;
   const seconds = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
-  if (seconds < 60) return `${seconds}s atras`;
+  if (seconds < 60) return `${seconds}s atrás`;
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}min atras`;
+  if (minutes < 60) return `${minutes}min atrás`;
   const hours = Math.round(minutes / 60);
-  return `${hours}h atras`;
+  return `${hours}h atrás`;
 }
 
-function render(root, state) {
-  const lines = [];
-  lines.push(renderHeaderBox('Quality Gate Dashboard', { icon: '◆', right: state.now.toLocaleTimeString() }));
-  lines.push('');
-  lines.push(renderSection('Estado', '◉'));
-  lines.push(`    ${padEnd('Repo', 12)} ${root}`);
-  lines.push(`    ${padEnd('Branch', 12)} ${state.branch || 'desconhecida'}`);
-  lines.push(`    ${padEnd('Remoto', 12)} ${state.remote || 'nao configurado'}`);
-  lines.push(`    ${padEnd('Token env', 12)} ${state.tokenEnv}`);
-  lines.push('');
+const FAILED = ['failure', 'timed_out', 'startup_failure', 'action_required'];
 
-  lines.push(renderSection('Ratchet', '▤'));
-  if (state.ratchet?.error) {
-    lines.push(`    ⚠️  ${state.ratchet.error}`);
-  } else if (state.ratchet) {
-    for (const row of state.ratchet.rows || []) {
-      const icon = row.passed ? '✅' : '❌';
-      lines.push(
-        `    ${icon} ${padEnd(`${row.group}/${row.metric}`, 22)} ${row.baseline} -> ${row.current} (${row.delta})`,
-      );
-    }
-    if (!state.ratchet.rows?.length) lines.push('    (sem metricas coletadas ainda)');
-  } else {
-    lines.push('    scripts/quality-gate.js nao encontrado neste projeto');
-  }
-  lines.push('');
+// Símbolo e cor de um check: ✔ verde, ✖ vermelho, ◌ amarelo (rodando), ○ cinza (outros).
+function checkMark(check, c) {
+  if (check.status !== 'completed') return c.yellow('◌');
+  if (check.conclusion === 'success') return c.green('✔');
+  if (FAILED.includes(check.conclusion)) return c.red('✖');
+  return c.gray('○');
+}
 
-  lines.push(renderSection('Checagens (ultimo commit do main)', '◎'));
-  if (state.checks?.error) {
-    lines.push(`    ⚠️  ${state.checks.error}`);
-  } else if (state.checks) {
-    const icon = (check) => {
-      if (check.status !== 'completed') return '⏳';
-      if (check.conclusion === 'success') return '✅';
-      if (['failure', 'timed_out', 'startup_failure', 'action_required'].includes(check.conclusion))
-        return '❌';
-      return '⚪';
-    };
-    lines.push(`    commit ${String(state.checks.sha).slice(0, 7)} · ${state.checks.checks.length} checks`);
-    for (const check of state.checks.checks) {
-      lines.push(`    ${icon(check)} ${check.name}`);
-    }
-    if (!state.checks.checks.length) lines.push('    (nenhum check reportado ainda)');
-  }
-  lines.push('');
+const CTRL_C = String.fromCharCode(3);
+const ESC_KEY = String.fromCharCode(27);
 
-  lines.push(renderSection('PR (ultimo snapshot local)', '◇'));
-  if (state.snapshot) {
-    const merge = state.snapshot.merge || {};
-    const label =
-      merge.status === 'ready' ? 'ready' : merge.status === 'ready_with_advisory' ? 'advisory' : 'blocked';
-    lines.push(`    #${state.snapshot.pr?.number ?? '?'} ${state.snapshot.pr?.title ?? ''}`);
-    lines.push(`    ${padEnd('Status', 12)} ${label}  (${formatAge(state.snapshotAge)})`);
-    for (const blocker of merge.blockers || []) {
-      lines.push(`    ⚠️  ${blocker.message}`);
-    }
-  } else {
-    lines.push('    nenhum snapshot salvo ainda — rode "PR snapshot" no menu (qg)');
-  }
+function deltaText(c, delta) {
+  const text = String(delta);
+  if (text.startsWith('+')) return c.green(`▲ ${text}`);
+  if (text.startsWith('-')) return c.red(`▼ ${text}`);
+  return c.gray(`= ${text}`);
+}
 
-  lines.push('');
+// Uma métrica do ratchet: percentuais ganham barra; o resto vira número simples.
+function ratchetRow(c, row) {
+  const metric = String(row.metric).replace(/^oversized\s*/, 'arquivos ');
+  const label = row.group === 'Coverage' || row.group === 'Files' ? metric : `${row.group}/${metric}`;
+  const mark = row.passed ? c.green('✔') : c.red('✖');
+  const current = String(row.current);
+  const percent = Number.parseFloat(current);
+  const value =
+    current.endsWith('%') && Number.isFinite(percent)
+      ? `${bar(c, percent)} ${c.bold(current.padStart(6))}`
+      : padEnd(c.bold(current.padStart(28)), 28);
+  const delta = padEnd(deltaText(c, row.delta), 9);
+  return `   ${mark} ${padEnd(c.white(label), 22)} ${value}  ${delta} ${c.gray(`base ${row.baseline}`)}`;
+}
+
+function ratchetLines(c, ratchet, width) {
+  if (!ratchet)
+    return [
+      heading(c, 'green', 'Ratchet', '', width),
+      `   ${c.gray('scripts/quality-gate.js não encontrado neste projeto')}`,
+    ];
+  if (ratchet.error)
+    return [heading(c, 'green', 'Ratchet', '', width), `   ${c.yellow('⚠')} ${ratchet.error}`];
+  const rows = ratchet.rows || [];
+  const passed = rows.filter((row) => row.passed).length;
+  const ok = passed === rows.length;
+  const tally = rows.length ? (ok ? c.green : c.red)(`${passed}/${rows.length} passando`) : '';
+  const lines = [heading(c, ok ? 'green' : 'red', 'Ratchet', tally, width)];
+  for (const row of rows) lines.push(ratchetRow(c, row));
+  if (!rows.length) lines.push(`   ${c.gray('(sem métricas coletadas ainda)')}`);
+  return lines;
+}
+
+function checksLines(c, checks, base, width) {
+  const title = `CI · ${base}`;
+  if (checks?.error) return [heading(c, 'blue', title, '', width), `   ${c.yellow('⚠')} ${checks.error}`];
+  if (!checks) return [heading(c, 'blue', title, '', width)];
+  const counts = summarizeChecks(checks.checks);
+  const tally = `${c.green(`✔ ${counts.ok}`)}  ${c.red(`✖ ${counts.fail}`)}  ${c.yellow(`◌ ${counts.running}`)}`;
+  const lines = [heading(c, counts.fail ? 'red' : 'blue', title, tally, width)];
   lines.push(
-    `  atualizado ${state.now.toLocaleTimeString()} — a cada ${REFRESH_MS / 1000}s — [r] refresh agora  [q] sair`,
+    `   ${c.gray(`último commit ${String(checks.sha).slice(0, 7)} · ${checks.checks.length} checks`)}`,
   );
-  return lines.join('\n');
+  for (const check of checks.checks) lines.push(`   ${checkMark(check, c)} ${check.name}`);
+  if (!checks.checks.length) lines.push(`   ${c.gray('(nenhum check reportado ainda)')}`);
+  return lines;
+}
+
+const MERGE = {
+  ready: ['green', 'pronto para merge'],
+  ready_with_advisory: ['yellow', 'pronto, com avisos'],
+};
+
+function snapshotLines(c, snapshot, snapshotAge, width) {
+  if (!snapshot) {
+    return [
+      heading(c, 'magenta', 'PR', '', width),
+      `   ${c.gray('nenhum snapshot salvo ainda (rode qg snapshot)')}`,
+    ];
+  }
+  const merge = snapshot.merge || {};
+  const [color, label] = MERGE[merge.status] || ['red', 'bloqueado'];
+  const right = `${c[color](label)} ${c.gray(`· ${formatAge(snapshotAge) || ''}`)}`;
+  const lines = [
+    heading(c, 'magenta', `PR #${snapshot.pr?.number ?? '?'}`, right, width),
+    `   ${c.white(truncate(snapshot.pr?.title ?? '', width))}`,
+  ];
+  for (const blocker of merge.blockers || []) lines.push(`   ${c.yellow('•')} ${c.gray(blocker.message)}`);
+  return lines;
+}
+
+// Resumo de uma linha para dentro da moldura: ratchet, CI e PR.
+function summaryLine(c, state) {
+  const parts = [];
+  const rows = state.ratchet?.rows || [];
+  if (rows.length) {
+    const passed = rows.filter((row) => row.passed).length;
+    parts.push(
+      `${c.gray('ratchet')} ${(passed === rows.length ? c.green : c.red)(`${passed}/${rows.length}`)}`,
+    );
+  }
+  if (state.checks?.checks) {
+    const counts = summarizeChecks(state.checks.checks);
+    const paint = counts.fail ? c.red : c.green;
+    parts.push(`${c.gray('CI')} ${paint(`${counts.ok}/${state.checks.checks.length}`)}`);
+  }
+  if (state.snapshot) {
+    const [color, label] = MERGE[state.snapshot.merge?.status] || ['red', 'bloqueado'];
+    parts.push(`${c.gray('PR')} ${c.white(`#${state.snapshot.pr?.number ?? '?'}`)} ${c[color](label)}`);
+  }
+  return parts.join(c.gray('  ·  '));
+}
+
+function render(root, state, c = palette(false), width = 60) {
+  const base = state.base || 'main';
+  const slug = parseRepoSlug(state.remote);
+  const project = slug ? slug.split('/')[1] : path.basename(root);
+  const where = `${c.green(state.branch || 'branch desconhecida')} ${c.gray('→')} ${c.yellow(base)}`;
+  const remote = slug || (state.remote ? 'fora do GitHub' : 'remoto não configurado');
+  const box = [
+    spread(
+      `${c.bold(c.cyan('◈ Quality Gate'))} ${c.gray('· painel ao vivo')}`,
+      c.gray(state.now.toLocaleTimeString()),
+      width - 2,
+    ),
+    `  ${c.bold(c.white(project))} ${c.gray('·')} ${where} ${c.gray(`· ${remote} · token ${state.tokenEnv}`)}`,
+  ];
+  const summary = summaryLine(c, state);
+  if (summary) box.push(`  ${summary}`);
+  const keys = [
+    ['r', 'atualizar'],
+    ['h', 'abrir HTML'],
+    ['q', 'sair'],
+  ];
+  return [
+    renderBox(box, { width, paint: c.cyan }),
+    '',
+    ...ratchetLines(c, state.ratchet, width),
+    '',
+    ...checksLines(c, state.checks, base, width),
+    '',
+    ...snapshotLines(c, state.snapshot, state.snapshotAge, width),
+    '',
+    ` ${c.gray('─'.repeat(width + 2))}`,
+    `${hotkeys(c, keys, width, 4)}${c.gray(`   atualiza a cada ${REFRESH_MS / 1000} s`)}`,
+  ].join('\n');
+}
+
+// Tecla do painel -> ação.
+function keyAction(key) {
+  if (key === 'q' || key === CTRL_C || key === ESC_KEY) return 'quit';
+  if (key === 'r') return 'refresh';
+  if (key === 'h') return 'html';
+  return null;
+}
+
+// Gera o HTML em .quality-gate/reports e abre no navegador; devolve o caminho.
+function openHtml(root, deps = {}) {
+  // require tardio: dashboard-publish.cjs importa este arquivo.
+  const { openFile, publishDashboard } = require('./dashboard-publish.cjs');
+  const out = path.join(root, '.quality-gate', 'reports', 'dashboard.html');
+  const written = (deps.publish || publishDashboard)({ root, out });
+  (deps.open || openFile)(written);
+  return written;
 }
 
 function main() {
   const root = path.resolve(process.argv[2] || process.cwd());
+  const c = palette(colorEnabled());
   let stopped = false;
+  let note = '';
 
   const draw = () => {
     console.clear();
-    console.log(render(root, collectState(root)));
+    console.log(render(root, collectState(root), c, uiWidth()) + (note ? `\n  ${note}` : ''));
   };
 
   draw();
@@ -215,8 +332,13 @@ function main() {
     process.stdin.resume();
     process.stdin.setEncoding('utf8');
     process.stdin.on('data', (key) => {
-      if (key === 'q' || key === '') stop();
-      else if (key === 'r') draw();
+      const action = keyAction(key);
+      if (action === 'quit') stop();
+      if (action === 'refresh') draw();
+      if (action === 'html') {
+        note = c.green(`✔ HTML aberto: ${path.relative(root, openHtml(root))}`);
+        draw();
+      }
     });
   } else {
     // sem TTY (ex: capturado por pipe/CI) -- roda um ciclo e sai, nao trava.
@@ -231,4 +353,15 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { collectChecks, collectState, parseRepoSlug, render, formatAge, summarizeChecks };
+module.exports = {
+  collectLocal,
+  checkMark,
+  keyAction,
+  openHtml,
+  collectChecks,
+  collectState,
+  parseRepoSlug,
+  render,
+  formatAge,
+  summarizeChecks,
+};
