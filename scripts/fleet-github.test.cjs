@@ -385,3 +385,14 @@ test('assertNotTracked refuses HTML inside a repo unless the path is git-ignored
   assert.doesNotThrow(() => assertNotTracked(path.join(repo, 'reports', 'x.html')));
   assert.doesNotThrow(() => assertNotTracked(path.join(os.tmpdir(), 'qg-fora', 'x.html')));
 });
+
+test('ghInvocation honors QG_GH and runs a .cjs gh with the current node', () => {
+  const { ghInvocation } = require('./fleet-github.cjs');
+  assert.deepEqual(ghInvocation('gh', ['api', 'x'], {}), { file: 'gh', args: ['api', 'x'] });
+  assert.deepEqual(ghInvocation('gh', ['api'], { QG_GH: '/opt/gh/bin/gh' }), { file: '/opt/gh/bin/gh', args: ['api'] });
+  assert.deepEqual(ghInvocation('gh', ['api'], { QG_GH: '/t/gh.cjs' }), {
+    file: process.execPath,
+    args: ['/t/gh.cjs', 'api'],
+  });
+  assert.deepEqual(ghInvocation('git', ['log'], { QG_GH: '/t/gh.cjs' }), { file: 'git', args: ['log'] });
+});

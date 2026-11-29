@@ -1,4 +1,5 @@
-// E2E: roda o CLI de verdade (processo filho) com um `gh` falso no PATH.
+// E2E: roda o CLI de verdade (processo filho) com um `gh` falso apontado por QG_GH.
+// Não vai no PATH: no Windows o execFile só acha .exe/.com, então um script sem extensão nunca rodaria.
 // O `gh` falso responde como a API responderia; o resto do caminho (exec, histórico, HTML, exit codes) é real.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -42,8 +43,7 @@ function setup(catalog) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-e2e-'));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'gh'), FAKE_GH);
-  fs.chmodSync(path.join(bin, 'gh'), 0o755);
+  fs.writeFileSync(path.join(bin, 'gh.cjs'), FAKE_GH);
   const catalogFile = path.join(dir, 'fleet-github.json');
   fs.writeFileSync(catalogFile, JSON.stringify(catalog));
   return {
@@ -58,7 +58,7 @@ function setup(catalog) {
 function run(env, args) {
   return childProcess.spawnSync(process.execPath, [SCRIPT, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${env.bin}${path.delimiter}${process.env.PATH}` },
+    env: { ...process.env, QG_GH: path.join(env.bin, 'gh.cjs') },
   });
 }
 

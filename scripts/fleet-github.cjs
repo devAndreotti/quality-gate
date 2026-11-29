@@ -371,9 +371,18 @@ function parseArgs(argv) {
   return args;
 }
 
+// QG_GH: caminho do gh (fora do PATH, ou um gh falso em teste). Script .js/.cjs/.mjs roda com o
+// node atual, porque no Windows o execFile sem shell só executa .exe/.com.
+function ghInvocation(file, args, env = process.env) {
+  if (file !== 'gh' || !env.QG_GH) return { file, args };
+  if (/\.[cm]?js$/.test(env.QG_GH)) return { file: process.execPath, args: [env.QG_GH, ...args] };
+  return { file: env.QG_GH, args };
+}
+
 function defaultExec(file, args) {
+  const call = ghInvocation(file, args);
   return childProcess
-    .execFileSync(file, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    .execFileSync(call.file, call.args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
     .trim();
 }
 
@@ -422,6 +431,7 @@ module.exports = {
   countAlerts,
   defaultDashboardPath,
   defaultHistoryPath,
+  ghInvocation,
   loadCatalog,
   main,
   parseArgs,
