@@ -26,6 +26,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { configureProject, detectProjectProfile } = require('./configure-project.cjs');
 const { isExperimental } = require('./lib/catalog.cjs');
+const wizard = require('./lib/init-wizard.cjs');
 const { configureSonarProperties, detectRepoFromRemote } = require('./setup.js');
 
 const TEMPLATE_ROOT = path.resolve(__dirname, '..');
@@ -77,7 +78,7 @@ function parseAgents(value) {
 function parseArgs(argv) {
   const args = {
     project: process.cwd(),
-    mode: 'company',
+    mode: null, // null = padrão (company), e o assistente sabe que não veio flag
     runsOn: null,
     branches: null,
     secretScanIgnore: null,
@@ -500,17 +501,8 @@ function resolveInstall(projectRoot, options, previous, mode, exec) {
   return install;
 }
 
-function runInit(options = {}) {
-  const templateRoot = path.resolve(options.templateRoot || TEMPLATE_ROOT);
-  const projectRoot = path.resolve(options.project || process.cwd());
-  const dryRun = Boolean(options.dryRun);
-  const mode = options.mode || 'company';
-  const exec = options.exec || childProcess.execFileSync;
-  if (!MODES.includes(mode)) {
-    throw new Error(
-      `modo ${mode} não existe: use --mode company ou --mode personal (o antigo qg-init virou --mode personal)`,
-    );
-  }
+// Projeto onde o init pode rodar; devolve o perfil (node ou python-uv). Também usado pelo assistente.
+function checkProject(templateRoot, projectRoot) {
   if (projectRoot === templateRoot) {
     throw new Error(
       'o projeto é o próprio checkout do quality-gate: rode o init do checkout do gate, de dentro do projeto',
@@ -523,6 +515,21 @@ function runInit(options = {}) {
   if (!['node', 'python-uv'].includes(profile.name)) {
     throw new Error(`stack ${profile.name} não suportada (node ou python-uv)`);
   }
+  return profile;
+}
+
+function runInit(options = {}) {
+  const templateRoot = path.resolve(options.templateRoot || TEMPLATE_ROOT);
+  const projectRoot = path.resolve(options.project || process.cwd());
+  const dryRun = Boolean(options.dryRun);
+  const mode = options.mode || 'company';
+  const exec = options.exec || childProcess.execFileSync;
+  if (!MODES.includes(mode)) {
+    throw new Error(
+      `modo ${mode} não existe: use --mode company ou --mode personal (o antigo qg-init virou --mode personal)`,
+    );
+  }
+  const profile = checkProject(templateRoot, projectRoot);
 
   const install = resolveInstall(projectRoot, options, readPolicy(projectRoot)?.install || {}, mode, exec);
   const personal = mode === 'personal';
@@ -633,24 +640,34 @@ function oneLine(text) {
   return String(text).replace(/\r/g, '\\r').replace(/\n/g, '\\n');
 }
 
-function printResult(result) {
-  const dry = result.dryRun ? ' — dry-run, nada gravado' : '';
-  console.log(`\nQuality Gate init (${result.install.mode})${dry}`);
-  console.log(`Projeto: ${oneLine(result.projectRoot)} (${result.profile})`);
+// write: console.log ou a saída do assistente; plan: só o plano, sem o "Próximo".
+function printResult(result, write = console.log, plan = false) {
+  const dry = result.dryRun && !plan ? ' — dry-run, nada gravado' : '';
+  write(`\nQuality Gate init (${result.install.mode})${dry}`);
+  write(`Projeto: ${oneLine(result.projectRoot)} (${result.profile})`);
   for (const step of result.steps) {
-    console.log(`  ${step.step.padEnd(18)} ${oneLine(step.detail)}`);
+    write(`  ${step.step.padEnd(18)} ${oneLine(step.detail)}`);
   }
   for (const warning of result.warnings) {
-    console.log(`  aviso: ${oneLine(warning)}`);
+    write(`  aviso: ${oneLine(warning)}`);
   }
-  console.log(
-    '\nPróximo: revise o diff (git status), rode `yarn qg doctor` (ou `node scripts/qg.cjs doctor`) e commite.',
-  );
+  if (!plan) {
+    write(
+      '\nPróximo: revise o diff (git status), rode `yarn qg doctor` (ou `node scripts/qg.cjs doctor`) e commite.',
+    );
+  }
 }
 
-// deps (testes): env, exec e spawn injetados, sem rede nem gh de verdade.
+// deps (testes): env, exec, spawn, stdin e stdout injetados, sem rede nem gh de verdade.
+// Com o assistente, devolve uma Promise (resultado, ou null se cancelado).
 function main(argv = process.argv.slice(2), deps = {}) {
   const args = parseArgs(argv);
+  const stdin = deps.stdin || process.stdin;
+  const stdout = deps.stdout || process.stdout;
+  if (wizard.shouldAsk(args, stdin, stdout)) {
+    const api = { runInit, printResult, checkProject, readPolicy, remoteRepo, DEFAULT_AGENTS };
+    return wizard.runWizard({ args, deps, stdin, stdout, templateRoot: TEMPLATE_ROOT, api });
+  }
   const result = runInit({ ...args, ...deps });
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
@@ -661,12 +678,12 @@ function main(argv = process.argv.slice(2), deps = {}) {
 }
 
 if (require.main === module) {
-  try {
-    main();
-  } catch (error) {
-    console.error(`qg init: ${oneLine(error.message)}`);
-    process.exitCode = 1;
-  }
+  Promise.resolve()
+    .then(() => main())
+    .catch((error) => {
+      console.error(`qg init: ${oneLine(error.message)}`);
+      process.exitCode = 1;
+    });
 }
 
 module.exports = { addPackageScript, main, oneLine, parseArgs, runInit, templateFiles };

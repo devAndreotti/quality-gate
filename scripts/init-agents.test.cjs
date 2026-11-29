@@ -176,3 +176,91 @@ test('doctor: não exige o que o init deixou de fora por --agents e --no-dependa
   );
   assert.deepEqual([skill.level, skill.detail], ['ok', 'skill não instalada']);
 });
+
+// Assistente: stdin/stdout falsos com isTTY; as respostas já vão todas no stdin.
+function tty(answers) {
+  const { PassThrough } = require('node:stream');
+  const stdin = Object.assign(new PassThrough(), { isTTY: true });
+  stdin.end(answers.map((line) => `${line}\n`).join(''));
+  const stdout = Object.assign(new PassThrough(), { isTTY: true });
+  let out = '';
+  stdout.on('data', (chunk) => {
+    out += chunk;
+  });
+  return { stdin, stdout, env: { NO_COLOR: '1' }, output: () => out };
+}
+
+const { main } = require('./init.cjs');
+const wizardArgs = (root, extra = []) => ['--project', root, '--skip-baseline', ...extra];
+
+test('assistente: Enter em tudo e s instala com os padrões do company', async () => {
+  const root = yarnProject();
+  const io = tty(['', '', '', '', '', 's']);
+  const result = await main(wizardArgs(root), io);
+  const out = io.output();
+  for (const text of [
+    'Detectado',
+    'node',
+    'yarn',
+    'sem remoto',
+    '1. Modo',
+    'Agentes de IA',
+    'Confirmar? [s/N]',
+  ]) {
+    assert.ok(out.includes(text), `faltou "${text}" na saída`);
+  }
+  assert.doesNotMatch(out, /SonarCloud\?/, 'Sonar só no personal');
+  assert.match(out, /dry-run|plano/i);
+  assert.equal(result.install.mode, 'company');
+  assert.deepEqual(result.install.agents, []);
+  assert.equal(policy(root).install.mode, 'company');
+});
+
+test('assistente: personal com Sonar, branches digitadas e sem proteger a branch', async () => {
+  const root = yarnProject();
+  // modo, branches, agentes, dependabot, sonar, org, proteger, experimentais, confirmar
+  const io = tty(['2', 'dev,main', 'claude,3', 'n', 's', 'acme', 'n', '', 's']);
+  const result = await main(wizardArgs(root), io);
+  assert.deepEqual(
+    [result.install.mode, result.install.sonar, result.install.sonarOrg, result.install.dependabot],
+    ['personal', true, 'acme', false],
+  );
+  assert.deepEqual(result.install.branches, ['dev', 'main']);
+  assert.deepEqual(result.install.agents, ['claude', 'copilot']);
+  assert.match(io.output(), /PR obrigatório/);
+  assert.match(result.steps.find((entry) => entry.step === 'GitHub').detail, /pulado/);
+  assert.match(read(root, 'sonar-project.properties'), /sonar\.organization=acme/);
+});
+
+test('assistente: resposta inválida repete; n ou fim da entrada cancela sem gravar', async () => {
+  const root = yarnProject();
+  const io = tty(['9', '1', '', 'xyz', '', '', '', 'n']);
+  assert.equal(await main(wizardArgs(root), io), null);
+  assert.match(io.output(), /inválid/);
+  assert.match(io.output(), /Cancelado/);
+  assert.ok(!has(root, '.quality-gate'));
+  const eof = tty(['2']);
+  assert.equal(await main(wizardArgs(root), eof), null);
+  assert.ok(!has(root, '.quality-gate'));
+});
+
+test('assistente não abre fora de TTY, com flag de escolha, --yes, --json ou --dry-run', () => {
+  const original = console.log;
+  console.log = () => {};
+  try {
+    const plain = tty([]);
+    plain.stdin.isTTY = false;
+    const root = yarnProject();
+    const result = /** @type {any} */ (main(wizardArgs(root), plain));
+    assert.equal(result.install.mode, 'company', 'sem Promise: modo atual');
+    assert.equal(plain.output(), '');
+    for (const flags of [['--yes'], ['--mode', 'company'], ['--agents', 'none'], ['--json'], ['--dry-run']]) {
+      const io = tty([]);
+      const out = /** @type {any} */ (main(wizardArgs(yarnProject(), flags), io));
+      assert.equal(typeof out.then, 'undefined', `${flags.join(' ')} não devia perguntar`);
+      assert.equal(io.output(), '');
+    }
+  } finally {
+    console.log = original;
+  }
+});
