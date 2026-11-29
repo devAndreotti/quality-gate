@@ -8,6 +8,7 @@ const {
   collectNewCodeFindings,
   filterFindingsToAddedLines,
   parseArgs,
+  readNewCodeMode,
   runCli,
   runEslint,
   selectJsFiles,
@@ -356,4 +357,96 @@ test('runCli runs against the real git repo with no changes and exits 0', () => 
   const code = runCli(['--base', 'HEAD'], { root: ROOT, stdout: (t) => out.push(t), stderr: () => {} });
   assert.equal(code, 0);
   assert.match(out[0], /Nenhum arquivo JS\/CJS\/MJS alterado/);
+});
+
+function policyReader(policy) {
+  return () => {
+    if (policy === undefined) throw Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' });
+    return typeof policy === 'string' ? policy : JSON.stringify(policy);
+  };
+}
+
+test('readNewCodeMode defaults to advisory without policy file or key', () => {
+  assert.equal(readNewCodeMode(FAKE_ROOT, { readFile: policyReader(undefined) }), 'advisory');
+  assert.equal(readNewCodeMode(FAKE_ROOT, { readFile: policyReader({ ci: {} }) }), 'advisory');
+  assert.equal(readNewCodeMode(FAKE_ROOT, { readFile: policyReader({}) }), 'advisory');
+});
+
+test('readNewCodeMode reads block and advisory from ci.newCodeFindings', () => {
+  const read = (value) => readNewCodeMode(FAKE_ROOT, { readFile: policyReader({ ci: { newCodeFindings: value } }) });
+  assert.equal(read('block'), 'block');
+  assert.equal(read('advisory'), 'advisory');
+});
+
+test('readNewCodeMode rejects an invalid value or unreadable policy', () => {
+  assert.throws(
+    () => readNewCodeMode(FAKE_ROOT, { readFile: policyReader({ ci: { newCodeFindings: 'strict' } }) }),
+    /ci\.newCodeFindings precisa ser "advisory" ou "block"/,
+  );
+  assert.throws(() => readNewCodeMode(FAKE_ROOT, { readFile: policyReader('{nope') }), /policy\.json inválida/);
+  assert.throws(
+    () =>
+      readNewCodeMode(FAKE_ROOT, {
+        readFile: () => {
+          throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+        },
+      }),
+    /EACCES/,
+  );
+});
+
+test('readNewCodeMode reads the real policy of this repo', () => {
+  assert.equal(readNewCodeMode(ROOT), 'advisory');
+});
+
+function oneNewFindingSpawn() {
+  const diff = diffFor('scripts/a.cjs', ['x'], 1);
+  return fakeSpawn((command, args) => {
+    if (args.includes('--name-only')) return ok('scripts/a.cjs\n');
+    if (args.includes('--unified=0')) return ok(diff);
+    return { status: 1, stdout: JSON.stringify([eslintResult('scripts/a.cjs', [msg(1), msg(40)])]), stderr: '' };
+  }).spawn;
+}
+
+test('runCli exits 1 when the policy sets newCodeFindings to block', () => {
+  const out = [];
+  const code = runCli(['--json'], {
+    spawn: oneNewFindingSpawn(),
+    root: FAKE_ROOT,
+    readFile: policyReader({ ci: { newCodeFindings: 'block' } }),
+    stdout: (t) => out.push(t),
+    stderr: () => {},
+  });
+  assert.equal(code, 1);
+  const parsed = JSON.parse(out[0]);
+  assert.equal(parsed.mode, 'block');
+  assert.equal(parsed.findings.length, 1);
+  assert.equal(parsed.ignoredOld, 1);
+});
+
+test('runCli keeps advisory (exit 0, lists the finding) with policy advisory', () => {
+  const out = [];
+  const code = runCli([], {
+    spawn: oneNewFindingSpawn(),
+    root: FAKE_ROOT,
+    readFile: policyReader({ ci: { newCodeFindings: 'advisory' } }),
+    stdout: (t) => out.push(t),
+    stderr: () => {},
+  });
+  assert.equal(code, 0);
+  assert.match(out[0], /scripts\/a\.cjs:1:3/);
+  assert.match(out[0], /Modo advisory/);
+});
+
+test('runCli exits 2 when the policy has an invalid newCodeFindings', () => {
+  const err = [];
+  const code = runCli([], {
+    spawn: oneNewFindingSpawn(),
+    root: FAKE_ROOT,
+    readFile: policyReader({ ci: { newCodeFindings: 'nope' } }),
+    stdout: () => {},
+    stderr: (t) => err.push(t),
+  });
+  assert.equal(code, 2);
+  assert.match(err[0], /ci\.newCodeFindings/);
 });

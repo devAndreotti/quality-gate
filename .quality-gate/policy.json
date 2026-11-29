@@ -42,7 +42,8 @@
       "enabled": false,
       "maxChangedLines": 800,
       "blockOnFailure": false
-    }
+    },
+    "newCodeFindings": "advisory"
   },
   "bootstrap": {
     "license": {
