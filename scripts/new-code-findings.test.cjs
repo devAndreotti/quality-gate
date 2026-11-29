@@ -174,6 +174,17 @@ test('runEslint returns the parsed results when eslint exits 0 or 1', () => {
   assert.deepEqual(runEslint(withFindings.spawn, FAKE_ROOT, ['scripts/a.cjs']), results);
 });
 
+test('runEslint runs the project eslint bin with the current node when it resolves (no npx shim on Windows)', () => {
+  const results = [eslintResult('scripts/a.cjs', [])];
+  const { spawn, calls } = fakeSpawn(() => ok(JSON.stringify(results)));
+  assert.deepEqual(
+    runEslint(spawn, FAKE_ROOT, ['scripts/a.cjs'], () => '/repo/node_modules/eslint/bin/eslint.js'),
+    results,
+  );
+  assert.equal(calls[0].command, process.execPath);
+  assert.deepEqual(calls[0].args, ['/repo/node_modules/eslint/bin/eslint.js', '-f', 'json', 'scripts/a.cjs']);
+});
+
 test('runEslint throws with a message when eslint exits 2', () => {
   const { spawn } = fakeSpawn(() => ({ status: 2, stdout: '', stderr: 'Oops! Something went wrong\nmais' }));
   assert.throws(() => runEslint(spawn, FAKE_ROOT, ['scripts/a.cjs']), /eslint falhou \(exit 2\): Oops!/);

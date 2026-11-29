@@ -145,7 +145,11 @@ test('installHook with hook pre-commit writes pre-commit and leaves pre-push alo
   assert.equal(fs.existsSync(path.join(root, '.git/hooks/pre-push')), false);
   const content = fs.readFileSync(res.path, 'utf8');
   assert.equal(content, renderPreCommitHook());
-  assert.ok((fs.statSync(res.path).mode & 0o111) !== 0, 'hook deve ser executavel');
+  // NTFS não guarda bit de execução (o stat sempre dá 0o666) e o Git for Windows roda o hook pelo sh
+  // sem olhar o modo; o push real do hook no Windows é coberto pelo teste com remoto bare.
+  if (process.platform !== 'win32') {
+    assert.ok((fs.statSync(res.path).mode & 0o111) !== 0, 'hook deve ser executavel');
+  }
 });
 
 test('installHook detects custom pre-commit conflict unless forced', () => {
