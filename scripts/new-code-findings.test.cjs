@@ -373,7 +373,8 @@ test('readNewCodeMode defaults to advisory without policy file or key', () => {
 });
 
 test('readNewCodeMode reads block and advisory from ci.newCodeFindings', () => {
-  const read = (value) => readNewCodeMode(FAKE_ROOT, { readFile: policyReader({ ci: { newCodeFindings: value } }) });
+  const read = (value) =>
+    readNewCodeMode(FAKE_ROOT, { readFile: policyReader({ ci: { newCodeFindings: value } }) });
   assert.equal(read('block'), 'block');
   assert.equal(read('advisory'), 'advisory');
 });
@@ -383,7 +384,10 @@ test('readNewCodeMode rejects an invalid value or unreadable policy', () => {
     () => readNewCodeMode(FAKE_ROOT, { readFile: policyReader({ ci: { newCodeFindings: 'strict' } }) }),
     /ci\.newCodeFindings precisa ser "advisory" ou "block"/,
   );
-  assert.throws(() => readNewCodeMode(FAKE_ROOT, { readFile: policyReader('{nope') }), /policy\.json inválida/);
+  assert.throws(
+    () => readNewCodeMode(FAKE_ROOT, { readFile: policyReader('{nope') }),
+    /policy\.json inválida/,
+  );
   assert.throws(
     () =>
       readNewCodeMode(FAKE_ROOT, {
@@ -404,7 +408,11 @@ function oneNewFindingSpawn() {
   return fakeSpawn((command, args) => {
     if (args.includes('--name-only')) return ok('scripts/a.cjs\n');
     if (args.includes('--unified=0')) return ok(diff);
-    return { status: 1, stdout: JSON.stringify([eslintResult('scripts/a.cjs', [msg(1), msg(40)])]), stderr: '' };
+    return {
+      status: 1,
+      stdout: JSON.stringify([eslintResult('scripts/a.cjs', [msg(1), msg(40)])]),
+      stderr: '',
+    };
   }).spawn;
 }
 

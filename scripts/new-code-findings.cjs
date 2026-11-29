@@ -58,7 +58,7 @@ function readNewCodeMode(root, { readFile = fs.readFileSync } = {}) {
   try {
     policy = JSON.parse(text);
   } catch (err) {
-    throw new Error(`.quality-gate/policy.json inválida: ${err.message}`);
+    throw new Error(`.quality-gate/policy.json inválida: ${err.message}`, { cause: err });
   }
   const mode = policy?.ci?.newCodeFindings ?? 'advisory';
   if (!NEW_CODE_MODES.includes(mode)) {
@@ -170,7 +170,9 @@ function formatText(report, { base, block }) {
     lines.push(`Não analisado (fora da config do ESLint): ${file}`);
   }
   if (report.findings.length > 0 && !block) {
-    lines.push('Modo advisory: não bloqueia o PR (ci.newCodeFindings: "block" na policy, ou --strict, sai com 1).');
+    lines.push(
+      'Modo advisory: não bloqueia o PR (ci.newCodeFindings: "block" na policy, ou --strict, sai com 1).',
+    );
   }
   return lines.join('\n');
 }
@@ -212,11 +214,14 @@ module.exports = {
   collectNewCodeFindings,
   filterFindingsToAddedLines,
   formatText,
+  gitOutput,
+  MAX_BUFFER,
   NEW_CODE_MODES,
   parseArgs,
   readNewCodeMode,
   runCli,
   runEslint,
   selectJsFiles,
+  toRepoPath,
   UsageError,
 };
