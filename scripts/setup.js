@@ -6,6 +6,7 @@
  *   node scripts/setup.js --repo=OWNER/REPO --dry-run
  *   QG_SONAR_TOKEN=TOKEN node scripts/setup.js --repo=OWNER/REPO --sonar-org=ORG
  *   node scripts/setup.js --repo=OWNER/REPO --skip-sonar
+ *   node scripts/setup.js --repo=OWNER/REPO --skip-github   # só o local; sem GITHUB_TOKEN é igual
  *
  * O token do SonarCloud vem só de QG_SONAR_TOKEN (env var), nunca de argv —
  * argumentos de processo ficam visiveis em claro pra qualquer observador local
@@ -43,6 +44,7 @@ function parseArgs(argv) {
     skipLicense: false,
     skipDependabot: false,
     verbose: false,
+    skipGithub: false,
     repo: null,
     defaultBranch: null,
   };
@@ -56,6 +58,7 @@ function parseArgs(argv) {
     else if (arg === '--skip-license') args.skipLicense = true;
     else if (arg === '--skip-dependabot') args.skipDependabot = true;
     else if (arg === '--verbose') args.verbose = true;
+    else if (arg === '--skip-github') args.skipGithub = true;
     else if (arg.startsWith('--sonar-org=')) args.sonarOrg = arg.slice('--sonar-org='.length);
     else if (arg.startsWith('--repo=')) args.repo = arg.slice('--repo='.length);
     else if (arg.startsWith('--default-branch=')) args.defaultBranch = arg.slice('--default-branch='.length);
@@ -424,7 +427,8 @@ async function runSetup(options = {}) {
     return result;
   }
 
-  if (!env.GITHUB_TOKEN) throw new Error('GITHUB_TOKEN não encontrado. Defina a variável de ambiente.');
+  // Sem token (ou --skip-github): faz o que é local e pula o remoto, sem falhar.
+  const offline = args.skipGithub ? '--skip-github' : !env.GITHUB_TOKEN && 'sem GITHUB_TOKEN';
 
   result.steps.push({ name: 'bootstrap', ...runBootstrapRepository({ projectRoot, args, execFileSync }) });
   if (!args.skipSonar) {
@@ -438,6 +442,12 @@ async function runSetup(options = {}) {
         dryRun: false,
       }),
     });
+  }
+  if (offline) {
+    for (const name of ['sonar-secret', 'pr-ruleset', 'branch-protection']) {
+      result.steps.push({ name, status: 'skipped', detail: `${offline}: rode de novo com o token` });
+    }
+    return result;
   }
 
   await ghApi('GET', '/user');
