@@ -8,10 +8,11 @@
 //   personal: [--sonar] [--sonar-org ORG] [--repo owner/repo] [--skip-github] [--skip-codex]
 //
 // company (padrão): copia scripts/ e .quality-gate/ e gera só o workflow do gate. Sem Sonar, sem
-// outros workflows, sem FUNDING/dependabot/.codex e sem chamada ao GitHub.
+// outros workflows, sem dependabot/.codex e sem chamada ao GitHub.
 // personal: o que o antigo QualityGate.ps1 -Init fazia (inventário no plan.md da spec 005):
 // também .github/ (workflows extras), .codex/, VERSION e CHANGELOG.md se ausentes, Sonar só com
 // --sonar e o setup.js (ruleset, branch protection) quando houver token do GitHub.
+// Nenhum modo cria .github/FUNDING.yml: o do gate é do repo dele, e o bootstrap.funding sai desligado.
 // Nenhum modo commita. Scripts experimentais (lib/catalog.cjs) só com --with-experimental.
 // Rodar de novo atualiza os arquivos do gate e reaproveita as opções gravadas em policy.install.
 const childProcess = require('node:child_process');
@@ -26,13 +27,7 @@ const MODES = ['company', 'personal'];
 const COPY_ROOTS = ['scripts', '.quality-gate'];
 const PERSONAL_ROOTS = [...COPY_ROOTS, '.github', '.codex'];
 // Do projeto depois de criados: o modo personal só grava se não existirem, e não entram no manifesto.
-const CREATE_ONLY = [
-  'VERSION',
-  'CHANGELOG.md',
-  '.github/FUNDING.yml',
-  '.github/dependabot.yml',
-  '.github/copilot-instructions.md',
-];
+const CREATE_ONLY = ['VERSION', 'CHANGELOG.md', '.github/dependabot.yml', '.github/copilot-instructions.md'];
 // Fora da cópia: testes e admin deste repo, dados locais e o que o projeto já tem de seu.
 const SKIP = [
   /\.test\.(c?js|ps1)$/,
@@ -43,6 +38,7 @@ const SKIP = [
   /^\.quality-gate\/(policy\.json|state\.json)$/,
   /^\.quality-gate\/reports\//,
   /^\.github\/workflows\/quality-gate\.yml$/, // gerado pelo configure-project
+  /^\.github\/FUNDING\.yml$/, // link de doação do próprio gate, nunca vai para projeto
 ];
 const GITIGNORE_ENTRIES = ['.quality-gate/state.json', '.quality-gate/reports/'];
 const MANIFEST = '.quality-gate/manifest.json';
@@ -255,16 +251,18 @@ function completePolicy(templateRoot, projectRoot, dryRun) {
   );
 }
 
-// Grava policy.install. Modo company: nada de README, LICENSE, FUNDING ou dependabot do bootstrap pessoal.
+// Grava policy.install. Nenhum modo cria FUNDING (bootstrap.funding desligado nos dois);
+// company também não leva README, LICENSE nem dependabot do bootstrap pessoal.
 function applyInstallPolicy(projectRoot, install) {
   const policyPath = path.join(projectRoot, '.quality-gate', 'policy.json');
   const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
+  policy.bootstrap.funding.enabled = false;
+  // O validador exige o campo; o valor do template é a conta pessoal do mantenedor.
+  policy.bootstrap.funding.buyMeACoffee = 'disabled';
   if (install.mode === 'company') {
-    for (const key of ['license', 'funding', 'dependabot', 'readme']) {
+    for (const key of ['license', 'dependabot', 'readme']) {
       policy.bootstrap[key].enabled = false;
     }
-    // O validador exige o campo; o valor do template é a conta pessoal do mantenedor.
-    policy.bootstrap.funding.buyMeACoffee = 'disabled';
     policy.github.copilotReview = false;
   }
   policy.install = install;

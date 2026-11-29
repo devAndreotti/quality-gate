@@ -108,7 +108,8 @@ test('personal instala o inventário do QualityGate.ps1 -Init (menos experimenta
     file === 'scripts/QualityGate.ps1' ||
     /\.test\.(c?js|ps1)$/.test(file) ||
     /^\.quality-gate\/(policy\.json|reports\/)/.test(file) ||
-    file === '.github/workflows/quality-gate.yml';
+    file === '.github/workflows/quality-gate.yml' ||
+    file === '.github/FUNDING.yml';
   const divergence = (file) =>
     isExperimental(file) ||
     ['scripts/build-tui.mjs', 'scripts/baseline.json'].includes(file) ||
@@ -144,6 +145,17 @@ test('personal instala o inventário do QualityGate.ps1 -Init (menos experimenta
   write(root, 'sonar-project.properties', 'sonar.projectKey=x\n');
   const files = analyzeQualityGate({ root }).checks.find((check) => check.name === 'Arquivos obrigatorios');
   assert.equal(files.level, 'ok', files.detail);
+});
+
+test('personal em projeto sem FUNDING não cria FUNDING nem liga o funding do bootstrap', () => {
+  const root = nodeProject();
+  runInit(personal(root));
+  assert.ok(!fs.existsSync(path.join(root, '.github/FUNDING.yml')));
+  const policy = JSON.parse(read(root, '.quality-gate/policy.json'));
+  assert.equal(policy.bootstrap.funding.enabled, false);
+  assert.equal(policy.bootstrap.funding.buyMeACoffee, 'disabled');
+  const files = analyzeQualityGate({ root }).checks.find((check) => check.name === 'Arquivos obrigatorios');
+  assert.doesNotMatch(files.detail, /FUNDING/);
 });
 
 test('personal --skip-codex em projeto python-uv', () => {

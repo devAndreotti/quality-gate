@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `qg init` never creates `.github/FUNDING.yml` in any mode: the gate's own file is not copied and `bootstrap.funding` is disabled in both modes, so `setup.js`/`bootstrap-repo` do not create it either. `doctor` no longer requires it.
 - `qg` without arguments opens an interactive menu (arrows or hotkeys). The help is grouped and colored (honors `NO_COLOR` and `FORCE_COLOR`).
 - Added `qg html` (HTML dashboard in `.quality-gate/reports/`, opened in the browser) and `qg snapshot` (PR state of the current branch, read by the dashboard).
 - The terminal dashboard and the HTML page were redesigned. Both use the project's base branch (first of `policy.install.branches`) instead of always `main`, and the dashboard shows the remote as `owner/repo` only.
