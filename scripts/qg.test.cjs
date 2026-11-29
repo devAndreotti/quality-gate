@@ -51,7 +51,8 @@ test('resolve maps every command to its script and default arguments, passing ex
   assert.deepEqual(resolve(['coverage'], ROOT).run.args, ['check']);
   assert.deepEqual(resolve(['coverage', 'update'], ROOT).run.args, ['update']);
   for (const name of Object.keys(COMMANDS)) {
-    assert.ok(fs.existsSync(resolve([name], ROOT).run.script), `script de ${name} existe`);
+    const argv = name === 'babysit' ? [name, '7'] : [name];
+    assert.ok(fs.existsSync(resolve(argv, ROOT).run.script), `script de ${name} existe`);
   }
 });
 
@@ -239,4 +240,35 @@ test('locate prefers the project copy, warns when stale, blocks without the gate
     locate('coverage', ROOT, ROOT, () => ROOT, {}),
     {},
   );
+});
+
+test('qg babysit runs one diagnosis cycle for the branch PR, a given PR, and refuses without a PR', () => {
+  const calls = [];
+  const withPr = (cwd, cmd, args) => {
+    calls.push([cmd, ...args].join(' '));
+    return '7';
+  };
+  const r = resolve(['babysit', '--json'], ROOT, os.tmpdir(), withPr);
+  assert.equal(path.basename(r.run.script), 'babysit-loop.cjs');
+  assert.deepEqual(r.run.args, ['--pr', '7', '--once', '--json']);
+  assert.match(calls[0], /^gh pr view/);
+  const never = () => assert.fail('não consulta o gh');
+  assert.deepEqual(resolve(['babysit', '12'], ROOT, os.tmpdir(), never).run.args, ['--once', '12']);
+  assert.deepEqual(resolve(['babysit', '--pr', '5'], ROOT, os.tmpdir(), never).run.args, [
+    '--once',
+    '--pr',
+    '5',
+  ]);
+  const none = resolve(['babysit'], ROOT, os.tmpdir(), () => null);
+  assert.equal(none.code, 2);
+  assert.match(none.out, /esta branch não tem PR; passe o número/);
+});
+
+test('qg babysit is in the menu and its help says the continuous loop belongs to the agent', () => {
+  const item = MENU_ITEMS.find((entry) => entry.name === 'babysit');
+  assert.equal(item.key, 'b');
+  const help = resolve(['help', 'babysit'], ROOT).out;
+  assert.match(help, /skill babysit-pr/);
+  assert.match(help, /um ciclo/);
+  assert.match(help, /qg babysit 7/);
 });

@@ -93,6 +93,13 @@ const GROUPS = [
         desc: 'CI, revisões e bloqueios desta branch',
       },
       {
+        key: 'b',
+        name: 'babysit',
+        icon: 0xf0208,
+        title: 'Babysit do PR',
+        desc: 'um ciclo de diagnóstico: CI, revisões e próximo passo',
+      },
+      {
         key: 'e',
         name: 'status',
         icon: 0xf02a2,
@@ -149,6 +156,16 @@ const COMMANDS = {
       '--output',
       path.join(cwd, '.quality-gate', 'reports', 'pr-snapshot.json'),
     ],
+  },
+  // Um ciclo do babysit-loop; o PR padrão é o da branch (gh pr view). Sem PR: código 2.
+  babysit: {
+    script: 'babysit-loop.cjs',
+    args: (cwd, extras, exec) => {
+      if (extras.some((arg) => arg.startsWith('--pr') || /^\d+$/.test(arg))) return ['--once'];
+      const pr = exec(cwd, 'gh', ['pr', 'view', '--json', 'number', '-q', '.number']);
+      if (!pr) return { code: 2, out: 'esta branch não tem PR; passe o número: qg babysit 7' };
+      return ['--pr', pr, '--once'];
+    },
   },
   secrets: { script: 'secret-scan.cjs', args: [] },
   coverage: {
@@ -217,6 +234,7 @@ const NEEDS_PROJECT = new Set([
   'html',
   'pr',
   'snapshot',
+  'babysit',
   'coverage',
   'diff',
   'doctor',
@@ -359,6 +377,11 @@ const DETAILS = {
     'grava .quality-gate/reports/pr-snapshot.json',
     ['qg snapshot', 'qg snapshot --pr 5'],
   ],
+  babysit: [
+    'Roda um ciclo de diagnóstico do PR (babysit-loop --once): CI, revisões, bloqueios e o próximo passo. O loop contínuo (corrigir, pushar, esperar) é feito pelo agente, com a skill babysit-pr.',
+    'lê o PR no GitHub (gh); PR padrão: o da branch atual',
+    ['qg babysit', 'qg babysit 7', 'qg babysit --json'],
+  ],
   status: [
     'Cobertura, code scanning e Dependabot do repo no GitHub.',
     'lê o GitHub (gh)',
@@ -416,7 +439,8 @@ function suggest(name) {
 }
 
 // Decide o que fazer sem executar nada: { code, out } ou { run: {script, args} }.
-function resolve(argv, root, cwd = process.cwd()) {
+// exec(cwd, cmd, args): saída de git/gh ou null (testes injetam).
+function resolve(argv, root, cwd = process.cwd(), exec = git) {
   const [name, ...rest] = argv;
   if ((name === 'help' || name === '--help' || name === '-h') && rest[0]) {
     if (DETAILS[rest[0]]) return { code: 0, out: renderCommandHelp(palette(false), rest[0]) };
@@ -435,7 +459,8 @@ function resolve(argv, root, cwd = process.cwd()) {
         : `comando desconhecido: ${name}\n\n${HELP}`,
     };
   }
-  const defaults = typeof cmd.args === 'function' ? cmd.args(cwd, rest) : cmd.args;
+  const defaults = typeof cmd.args === 'function' ? cmd.args(cwd, rest, exec) : cmd.args;
+  if (!Array.isArray(defaults)) return defaults;
   return { run: { script: path.join(root, 'scripts', cmd.script), args: [...defaults, ...rest] } };
 }
 
