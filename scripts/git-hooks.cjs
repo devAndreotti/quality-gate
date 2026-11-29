@@ -4,12 +4,23 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const HOOK_MARKER = '# quality-gate:managed-hook';
 const HOOK_NAMES = ['pre-push', 'pre-commit'];
 const DEFAULT_HOOK = 'pre-push';
 
+// O git diz onde lê os hooks: respeita core.hooksPath e, num worktree, aponta para os hooks
+// compartilhados (o git ignora <gitdir>/worktrees/<nome>/hooks). Sem git, cai na leitura do .git.
+function gitHooksPath(root) {
+  const proc = spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: root, encoding: 'utf8' });
+  if (proc.status !== 0 || !proc.stdout.trim()) return null;
+  return path.resolve(root, proc.stdout.trim());
+}
+
 function getGitHooksDir(root = process.cwd()) {
+  const fromGit = gitHooksPath(root);
+  if (fromGit) return fromGit;
   const gitDir = path.join(root, '.git');
   if (!fs.existsSync(gitDir)) return null;
   const stat = fs.statSync(gitDir);
@@ -107,6 +118,20 @@ function invalidHookResult(hookName) {
   };
 }
 
+const HOOK_COMMANDS = {
+  'pre-push': 'node scripts/local-validate.cjs --profile=pr',
+  'pre-commit': 'node scripts/secret-scan.cjs --diff',
+};
+
+// Husky regrava o diretório dele (core.hooksPath = .husky/_): hook escrito lá some no próximo install.
+function huskyResult(hookName, hooksDir) {
+  return {
+    status: 'husky',
+    reason: `core.hooksPath aponta para o husky (${hooksDir}); o husky manda nos hooks. Adicione "${HOOK_COMMANDS[hookName]}" em .husky/${hookName}.`,
+    path: null,
+  };
+}
+
 function installHook(options = {}) {
   const hookName = options.hook || DEFAULT_HOOK;
   if (!HOOK_NAMES.includes(hookName)) return invalidHookResult(hookName);
@@ -115,6 +140,7 @@ function installHook(options = {}) {
   if (!hooksDir) {
     return { status: 'skipped', reason: 'pasta .git nao encontrada', path: null };
   }
+  if (/(^|[\\/])\.husky([\\/]|$)/.test(hooksDir)) return huskyResult(hookName, hooksDir);
   const hookPath = path.join(hooksDir, hookName);
   if (fs.existsSync(hookPath)) {
     const existing = fs.readFileSync(hookPath, 'utf8');
@@ -191,7 +217,7 @@ function main() {
   } else {
     console.log(`git hook: ${result.status} (${result.path || result.reason})`);
   }
-  process.exitCode = result.status === 'conflict' || result.status === 'invalid' ? 1 : 0;
+  process.exitCode = ['conflict', 'invalid', 'husky'].includes(result.status) ? 1 : 0;
 }
 
 if (require.main === module) main();
