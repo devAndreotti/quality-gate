@@ -213,3 +213,70 @@ test('renderReport shows the score, one line per check and a verdict for each ou
   assert.match(renderReport({ ...base, summary: { ok: 1, warn: 0, fail: 2 } }), /2 falha\(s\)/);
   assert.match(renderReport({ ...base, summary: { ok: 2, warn: 0, fail: 0 } }), /instalação completa/);
 });
+
+function pmRoot(pkg, files = []) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-doctor-pm-'));
+  if (pkg) fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg));
+  for (const file of files) fs.writeFileSync(path.join(dir, file), '');
+  return dir;
+}
+
+test('checkPackageManager warns with the fix when yarn from packageManager does not run', () => {
+  const { checkPackageManager } = require('./doctor.cjs');
+  const calls = [];
+  const broken = (bin, args) => {
+    calls.push([bin, ...args]);
+    return {
+      status: 1,
+      stdout: '',
+      stderr:
+        "node:internal/modules/cjs/loader:1607\n  throw err;\nError: Cannot find module 'C:/node/corepack/dist/yarn.js'\n  at x",
+    };
+  };
+  const check = checkPackageManager(pmRoot({ packageManager: 'yarn@4.5.0' }), broken);
+  assert.deepEqual(calls, [['yarn', '--version']]);
+  assert.equal(check.level, 'warn');
+  assert.equal(check.name, 'Gerenciador de pacotes');
+  assert.match(check.detail, /yarn --version falhou/);
+  assert.match(check.detail, /Cannot find module/);
+  assert.match(check.detail, /corepack yarn/);
+  assert.match(check.detail, /npm i -g corepack/);
+  assert.equal(check.data.packageManager, 'yarn');
+});
+
+test('checkPackageManager is ok when the package manager runs, and for npm or no package.json', () => {
+  const { checkPackageManager } = require('./doctor.cjs');
+  const works = () => ({ status: 0, stdout: '4.5.0\n', stderr: '' });
+  const yarn = checkPackageManager(pmRoot({ name: 'x' }, ['yarn.lock', '.yarnrc.yml']), works);
+  assert.equal(yarn.level, 'ok');
+  assert.match(yarn.detail, /yarn 4\.5\.0/);
+
+  const pnpmError = () => ({ error: new Error('spawn pnpm ENOENT') });
+  const pnpm = checkPackageManager(pmRoot({ name: 'x' }, ['pnpm-lock.yaml']), pnpmError);
+  assert.equal(pnpm.level, 'warn');
+  assert.match(pnpm.detail, /pnpm --version falhou \(spawn pnpm ENOENT\)/);
+  assert.match(pnpm.detail, /corepack pnpm/);
+
+  const never = () => assert.fail('npm vem com o node; não precisa rodar');
+  assert.equal(checkPackageManager(pmRoot({ name: 'x' }), never).level, 'ok');
+  assert.equal(checkPackageManager(pmRoot(null), never).level, 'ok');
+});
+
+test('analyzeQualityGate includes the package manager check (also in --json output)', () => {
+  const { analyzeQualityGate } = require('./doctor.cjs');
+  const dir = pmRoot({ packageManager: 'yarn@4.5.0' });
+  const result = analyzeQualityGate({
+    root: dir,
+    runPackageManager: () => ({ status: 1, stderr: 'quebrado' }),
+  });
+  const check = result.checks.find((item) => item.name === 'Gerenciador de pacotes');
+  assert.equal(check.level, 'warn');
+  assert.match(JSON.stringify(result), /Gerenciador de pacotes/);
+});
+
+test('defaultRunPackageManager really runs a command and returns its output', () => {
+  const { defaultRunPackageManager } = require('./doctor.cjs');
+  const res = defaultRunPackageManager('npm', ['--version']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /^\d+\./);
+});

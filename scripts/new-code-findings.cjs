@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+const { resolveEslintBin } = require('./check-syntax.cjs');
 const { parseAddedLines } = require('./lib/diff-coverage.cjs');
 
 const DEFAULT_BASE = 'origin/main';
@@ -95,8 +96,13 @@ function gitOutput(spawn, root, args) {
 
 // Roda o eslint com saída JSON. Exit 1 do eslint significa "há achados" (não é erro);
 // exit 2 (ou qualquer outro) é erro de execução/configuração e vira exceção.
-function runEslint(spawn, root, files) {
-  const proc = run(spawn, root, 'npx', ['--no-install', 'eslint', '-f', 'json', ...files]);
+// Com o eslint do projeto instalado, roda o bin dele com o node atual: no Windows `npx` é `npx.cmd`
+// e o spawn sem shell dá ENOENT. Sem eslint local, `npx --no-install` dá o erro de sempre.
+function runEslint(spawn, root, files, resolveBin = (dir) => resolveEslintBin(dir, [dir])) {
+  const bin = resolveBin(root);
+  const proc = bin
+    ? run(spawn, root, process.execPath, [bin, '-f', 'json', ...files])
+    : run(spawn, root, 'npx', ['--no-install', 'eslint', '-f', 'json', ...files]);
   if (proc.status !== 0 && proc.status !== 1) {
     throw new Error(`eslint falhou (exit ${proc.status}): ${firstLine(proc.stderr)}`);
   }

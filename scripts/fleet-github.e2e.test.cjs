@@ -1,4 +1,5 @@
-// E2E: roda o CLI de verdade (processo filho) com um `gh` falso no PATH.
+// E2E: roda o CLI de verdade (processo filho) com um `gh` falso apontado por QG_GH.
+// Não vai no PATH: no Windows o execFile só acha .exe/.com, então um script sem extensão nunca rodaria.
 // O `gh` falso responde como a API responderia; o resto do caminho (exec, histórico, HTML, exit codes) é real.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -42,8 +43,7 @@ function setup(catalog) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-e2e-'));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'gh'), FAKE_GH);
-  fs.chmodSync(path.join(bin, 'gh'), 0o755);
+  fs.writeFileSync(path.join(bin, 'gh.cjs'), FAKE_GH);
   const catalogFile = path.join(dir, 'fleet-github.json');
   fs.writeFileSync(catalogFile, JSON.stringify(catalog));
   return {
@@ -58,7 +58,7 @@ function setup(catalog) {
 function run(env, args) {
   return childProcess.spawnSync(process.execPath, [SCRIPT, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, QG_SCORECARD: '0', PATH: `${env.bin}${path.delimiter}${process.env.PATH}` },
+    env: { ...process.env, QG_SCORECARD: '0', QG_GH: path.join(env.bin, 'gh.cjs') },
   });
 }
 
@@ -76,7 +76,11 @@ test('e2e: collects every repo through the real CLI, prints a summary and writes
   assert.match(r.stdout, /✔ ok2 +ok .*91\.3%/);
   assert.match(r.stdout, /○ nogate +sem runs .*sem gate/);
   assert.match(r.stdout, /4 repos, 1 em falha/);
-  const lines = fs.readFileSync(env.history, 'utf8').trim().split('\n').map(JSON.parse);
+  const lines = fs
+    .readFileSync(env.history, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
   assert.equal(lines.length, 4);
   const ok2 = lines.find((x) => x.repo === 'ok2');
   assert.equal(ok2.coverage.lines, 91.3);

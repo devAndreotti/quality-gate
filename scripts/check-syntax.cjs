@@ -25,9 +25,9 @@ function collectScriptFiles(root = DEFAULT_ROOT) {
   return files.sort((left, right) => left.localeCompare(right));
 }
 
-function resolveEslintBin(root = DEFAULT_ROOT) {
+function resolveEslintBin(root = DEFAULT_ROOT, searchPaths = [root, __dirname]) {
   try {
-    const pkgPath = require.resolve('eslint/package.json', { paths: [root, __dirname] });
+    const pkgPath = require.resolve('eslint/package.json', { paths: searchPaths });
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
     const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin && pkg.bin.eslint;
     return bin ? path.join(path.dirname(pkgPath), bin) : null;

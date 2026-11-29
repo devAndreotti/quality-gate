@@ -12,6 +12,7 @@ function parseArgs(argv) {
     dryRun: false,
     fix: false,
     json: false,
+    staged: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -24,6 +25,7 @@ function parseArgs(argv) {
     else if (arg === '--dry-run') args.dryRun = true;
     else if (arg === '--fix' || arg === 'fix') args.fix = true;
     else if (arg === '--json') args.json = true;
+    else if (arg === '--staged') args.staged = true;
   }
   return args;
 }
@@ -463,6 +465,101 @@ function runLocalValidation(options = {}) {
   return result;
 }
 
+// --staged: só os arquivos em stage, passos independentes em paralelo (ideia do lefthook).
+function stagedFiles(root) {
+  const out = childProcess.execFileSync(
+    'git',
+    ['diff', '--cached', '--name-only', '--diff-filter=ACM', '-z'],
+    {
+      cwd: root,
+      encoding: 'utf8',
+    },
+  );
+  return out.split('\0').filter(Boolean);
+}
+
+function resolveToolBin(root, name) {
+  try {
+    const pkgPath = require.resolve(`${name}/package.json`, { paths: [root] });
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin && pkg.bin[name];
+    return bin ? path.join(path.dirname(pkgPath), bin) : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildStagedPlan(root, files, resolveBin = (name) => resolveToolBin(root, name)) {
+  const steps = [];
+  const node = (name, args) => ({
+    name,
+    cwd: root,
+    file: process.execPath,
+    args,
+    commandLine: `${name} (${files.length} em stage)`,
+  });
+  const secretScan = path.join(root, 'scripts', 'secret-scan.cjs');
+  if (exists(secretScan)) steps.push(node('secret-scan', [secretScan, '--diff']));
+  const prettier = resolveBin('prettier');
+  if (prettier) {
+    steps.push(
+      node('prettier', [
+        prettier,
+        '--check',
+        '--ignore-unknown',
+        '--no-error-on-unmatched-pattern',
+        ...files,
+      ]),
+    );
+  }
+  const jsFiles = files.filter((file) => /\.(?:c|m)?js$/.test(file));
+  const eslint = jsFiles.length ? resolveBin('eslint') : null;
+  if (eslint) steps.push(node('eslint', [eslint, '--max-warnings=0', ...jsFiles]));
+  return steps;
+}
+
+function runStepAsync(step) {
+  const invocation = buildSpawnInvocation(step);
+  return new Promise((resolve) => {
+    const child = childProcess.spawn(invocation.file, invocation.args, { cwd: step.cwd, shell: false });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.stderr.on('data', (chunk) => (stderr += chunk));
+    child.on('error', (error) => resolve({ exitCode: 1, stdout, stderr: stderr + error.message }));
+    child.on('close', (code) => resolve({ exitCode: code ?? 1, stdout, stderr }));
+  });
+}
+
+async function runStagedValidation(options = {}) {
+  const root = path.resolve(options.projectRoot || process.cwd());
+  const files = stagedFiles(root);
+  const result = { profile: 'staged', project: root, files, status: 'success', commands: [] };
+  if (!files.length) return result;
+  const steps = buildStagedPlan(root, files, options.resolveBin);
+  const runStep = options.runStep || runStepAsync;
+  const outputs = await Promise.all(
+    steps.map(async (step) => {
+      const started = Date.now();
+      const out = await runStep(step);
+      return { ...out, name: step.name, commandLine: step.commandLine, durationMs: Date.now() - started };
+    }),
+  );
+  for (const out of outputs) {
+    result.commands.push({
+      name: out.name,
+      commandLine: out.commandLine,
+      exitCode: out.exitCode,
+      durationMs: out.durationMs,
+    });
+    if (out.exitCode !== 0) {
+      result.status = 'failure';
+      process.stderr.write(`${out.stdout || ''}${out.stderr || ''}`);
+    }
+  }
+  return result;
+}
+
 function printHuman(result) {
   console.log('\nQuality Gate Local Validate');
   console.log('===========================\n');
@@ -496,6 +593,14 @@ function main(argv = process.argv.slice(2)) {
     }
     return;
   }
+  if (args.staged) {
+    return runStagedValidation({ projectRoot: args.project }).then((staged) => {
+      if (args.json) console.log(JSON.stringify(staged, null, 2));
+      else if (!staged.files.length) console.log('local-validate --staged: nada em stage, nada a checar');
+      else printHuman(staged);
+      process.exitCode = staged.status === 'failure' ? 1 : 0;
+    });
+  }
   const result = runLocalValidation({
     projectRoot: args.project,
     profile: args.profile,
@@ -508,11 +613,14 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) {
-  try {
-    main();
-  } catch (error) {
+  const fail = (error) => {
     console.error(`local-validate: ${error.message}`);
     process.exit(1);
+  };
+  try {
+    Promise.resolve(main()).catch(fail);
+  } catch (error) {
+    fail(error);
   }
 }
 
@@ -520,9 +628,14 @@ module.exports = {
   buildFixPlan,
   runAutoFix,
   buildSpawnInvocation,
+  buildStagedPlan,
   buildValidationPlan,
   defaultExecutor,
   isCoverageFresh,
   parseArgs,
+  resolveToolBin,
   runLocalValidation,
+  runStagedValidation,
+  runStepAsync,
+  stagedFiles,
 };

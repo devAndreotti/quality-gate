@@ -145,7 +145,11 @@ test('installHook with hook pre-commit writes pre-commit and leaves pre-push alo
   assert.equal(fs.existsSync(path.join(root, '.git/hooks/pre-push')), false);
   const content = fs.readFileSync(res.path, 'utf8');
   assert.equal(content, renderPreCommitHook());
-  assert.ok((fs.statSync(res.path).mode & 0o111) !== 0, 'hook deve ser executavel');
+  // NTFS não guarda bit de execução (o stat sempre dá 0o666) e o Git for Windows roda o hook pelo sh
+  // sem olhar o modo; o push real do hook no Windows é coberto pelo teste com remoto bare.
+  if (process.platform !== 'win32') {
+    assert.ok((fs.statSync(res.path).mode & 0o111) !== 0, 'hook deve ser executavel');
+  }
 });
 
 test('installHook detects custom pre-commit conflict unless forced', () => {
@@ -183,4 +187,85 @@ test('parseArgs reads --hook in both forms and defaults to pre-push', () => {
   assert.equal(parseArgs(['install']).hook, 'pre-push');
   assert.equal(parseArgs(['install', '--hook=pre-commit']).hook, 'pre-commit');
   assert.equal(parseArgs(['install', '--hook', 'pre-commit']).hook, 'pre-commit');
+});
+
+function realGitRepo(prefix = 'qg-hooks-real-') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  return dir;
+}
+
+test('getGitHooksDir follows core.hooksPath (the directory git really reads)', () => {
+  const root = realGitRepo();
+  execFileSync('git', ['config', 'core.hooksPath', 'meus-hooks'], { cwd: root });
+  assert.equal(getGitHooksDir(root), path.join(root, 'meus-hooks'));
+  const res = installHook({ root });
+  assert.equal(res.status, 'installed');
+  assert.equal(res.path, path.join(root, 'meus-hooks', 'pre-push'));
+});
+
+test('getGitHooksDir in a linked worktree points to the shared hooks dir, not the ignored per-worktree one', () => {
+  const root = realGitRepo();
+  execFileSync(
+    'git',
+    ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x'],
+    {
+      cwd: root,
+    },
+  );
+  const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qg-hooks-wt-')), 'wt');
+  execFileSync('git', ['worktree', 'add', '-q', wt], { cwd: root });
+  assert.equal(fs.realpathSync(getGitHooksDir(wt)), fs.realpathSync(path.join(root, '.git', 'hooks')));
+});
+
+test('installHook refuses to write into a husky hooksPath and says how to wire the gate', () => {
+  const root = realGitRepo();
+  execFileSync('git', ['config', 'core.hooksPath', '.husky/_'], { cwd: root });
+  const res = installHook({ root });
+  assert.equal(res.status, 'husky');
+  assert.match(res.reason, /husky/);
+  assert.match(res.reason, /\.husky\/pre-push/);
+  assert.match(res.reason, /node scripts\/local-validate\.cjs --profile=pr/);
+  assert.equal(fs.existsSync(path.join(root, '.husky')), false);
+});
+
+test('rendered hooks are LF only (sh breaks on CRLF)', () => {
+  assert.doesNotMatch(renderPrePushHook(), /\r/);
+  assert.doesNotMatch(renderPreCommitHook(), /\r/);
+});
+
+test('pre-push hook pushes to a local bare remote when the gate passes and blocks when it fails', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'qg push é-'));
+  const remote = path.join(base, 'remote.git');
+  execFileSync('git', ['init', '-q', '--bare', remote]);
+  const root = path.join(base, 'work');
+  fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  fs.writeFileSync(
+    path.join(root, 'scripts/local-validate.cjs'),
+    "if (process.env.QG_FAKE_GATE === 'fail') { console.error('gate reprovou: cobertura caiu'); process.exit(1); }\n",
+  );
+  const git = (args, env = {}) =>
+    spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+    });
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'init']);
+  assert.equal(installHook({ root }).status, 'installed');
+
+  const pass = git(['push', remote, 'HEAD:refs/heads/main']);
+  assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+  assert.match(pass.stdout + pass.stderr, /Quality Gate pre-push/);
+
+  const fail = git(['push', remote, 'HEAD:refs/heads/outra'], { QG_FAKE_GATE: 'fail' });
+  assert.notEqual(fail.status, 0);
+  assert.match(fail.stdout + fail.stderr, /gate reprovou: cobertura caiu/);
+  assert.match(fail.stdout + fail.stderr, /Quality Gate falhou/);
+  const refs = execFileSync('git', ['for-each-ref', '--format=%(refname)'], {
+    cwd: remote,
+    encoding: 'utf8',
+  });
+  assert.doesNotMatch(refs, /outra/);
 });

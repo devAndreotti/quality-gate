@@ -571,3 +571,17 @@ test('main fetches the Scorecard once per repo, writes it to history and skips i
   assert.equal(calls.length, 2);
   assert.equal(JSON.parse(off.out)[0].scorecard, null);
 });
+
+test('ghInvocation honors QG_GH and runs a .cjs gh with the current node', () => {
+  const { ghInvocation } = require('./fleet-github.cjs');
+  assert.deepEqual(ghInvocation('gh', ['api', 'x'], {}), { file: 'gh', args: ['api', 'x'] });
+  assert.deepEqual(ghInvocation('gh', ['api'], { QG_GH: '/opt/gh/bin/gh' }), {
+    file: '/opt/gh/bin/gh',
+    args: ['api'],
+  });
+  assert.deepEqual(ghInvocation('gh', ['api'], { QG_GH: '/t/gh.cjs' }), {
+    file: process.execPath,
+    args: ['/t/gh.cjs', 'api'],
+  });
+  assert.deepEqual(ghInvocation('git', ['log'], { QG_GH: '/t/gh.cjs' }), { file: 'git', args: ['log'] });
+});
