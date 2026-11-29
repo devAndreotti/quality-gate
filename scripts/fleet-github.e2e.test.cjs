@@ -76,7 +76,11 @@ test('e2e: collects every repo through the real CLI, prints a summary and writes
   assert.match(r.stdout, /✔ ok2 +ok .*91\.3%/);
   assert.match(r.stdout, /○ nogate +sem runs .*sem gate/);
   assert.match(r.stdout, /4 repos, 1 em falha/);
-  const lines = fs.readFileSync(env.history, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const lines = fs
+    .readFileSync(env.history, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
   assert.equal(lines.length, 4);
   const ok2 = lines.find((x) => x.repo === 'ok2');
   assert.equal(ok2.coverage.lines, 91.3);
