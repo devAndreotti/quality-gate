@@ -65,8 +65,7 @@ function run(argv, deps = {}) {
   const result = action === 'uninstall' ? gitHooks.uninstallHook(args) : gitHooks.installHook(args);
   if (args.json) log(JSON.stringify(result, null, 2));
   else log(`git hook: ${result.status} (${result.path || result.reason})`);
-  const custom = hooksPath(root, deps.exec || childProcess.execFileSync);
-  if (custom && !args.json) log(`aviso: ${hooksPathNote(custom)}`);
+  // O git-hooks.cjs já grava onde o git lê (git rev-parse --git-path hooks, respeita core.hooksPath).
   return result.status === 'conflict' || result.status === 'invalid' ? 1 : 0;
 }
 

@@ -49,7 +49,7 @@ test('status mostra o hook gerenciado, o customizado e o ausente', () => {
   assert.equal(JSON.parse(quietRun(['status', '--root', root, '--json']).out).hooks.length, 2);
 });
 
-test('status respeita core.hooksPath e o install avisa que .git/hooks não roda', () => {
+test('status respeita core.hooksPath e o install grava nessa pasta sem pisar hook do projeto', () => {
   const root = repo();
   childProcess.execFileSync('git', ['config', 'core.hooksPath', '.githooks'], { cwd: root });
   fs.mkdirSync(path.join(root, '.githooks'));
@@ -58,9 +58,14 @@ test('status respeita core.hooksPath e o install avisa que .git/hooks não roda'
   assert.equal(status.hooksPath, '.githooks');
   assert.equal(status.dir, path.join(root, '.githooks'));
   assert.equal(status.hooks[0].state, 'customizado');
+  const conflict = quietRun(['install', '--root', root]);
+  assert.equal(conflict.code, 1);
+  assert.match(conflict.out, /conflict .*\.githooks/);
+  fs.rmSync(path.join(root, '.githooks/pre-push'));
   const { code, out } = quietRun(['install', '--root', root]);
   assert.equal(code, 0);
-  assert.match(out, /core\.hooksPath/);
+  assert.match(out, /installed .*\.githooks/);
+  assert.equal(hookStatus(root).hooks[0].state, 'gerenciado');
   assert.match(quietRun(['status', '--root', root]).out, /core\.hooksPath/);
 });
 

@@ -479,7 +479,7 @@ const DETAILS = {
   ],
   hook: [
     'Instala, remove ou mostra os hooks git do gate. status respeita core.hooksPath.',
-    'grava em .git/hooks (pre-push, pre-commit)',
+    'grava onde o git lê os hooks (core.hooksPath ou .git/hooks): pre-push, pre-commit',
     ['qg hook status', 'qg hook install', 'qg hook install --hook pre-commit', 'qg hook uninstall'],
   ],
 };
@@ -641,6 +641,10 @@ function clear(stdout) {
 }
 
 // deps (testes): nextKey() devolve a próxima tecla, run(argv) roda um comando, info e root fixos.
+/**
+ * @param {{ stdin: any, stdout: any }} [io]
+ * @param {Record<string, any>} [deps]
+ */
 async function runMenu(io = process, deps = {}) {
   const { stdin, stdout } = io;
   const c = palette(colorEnabled(stdout));
