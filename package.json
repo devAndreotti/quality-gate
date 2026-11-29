@@ -26,7 +26,7 @@
     "typescript": "^7.0.2"
   },
   "optionalDependencies": {
-    "oxc-parser": "0.159.0"
+    "oxc-parser": "0.160.0"
   },
   "overrides": {
     "qs": ">=6.16.1",
