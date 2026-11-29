@@ -143,6 +143,51 @@ From now on the ratchet is active. Run `node scripts/local-validate.cjs --profil
 
 `setup.js` writes the managed files (`LICENSE`, `.github/FUNDING.yml`, `.github/dependabot.yml`), configures branch protection and the PR ruleset through the GitHub API, and validates the result. Use `--dry-run` to preview every step first. Pass `--sonar-org` and `--sonar-token` only if you use SonarCloud.
 
+### Installation
+
+Run it from the gate checkout, inside the project (Node or python-uv, root of a git repo):
+
+| Mode | Command | What it installs |
+|------|---------|------------------|
+| company (default) | `qg init` | `scripts/`, `.quality-gate/`, the gate workflow and the `qg` script in package.json. No Sonar, no extra workflows, no FUNDING/dependabot/.codex, no GitHub calls |
+| personal | `qg init --mode personal` | the same, plus `.github/` (CodeQL, Semgrep, Scorecard, secret scan, extras), `.codex/`, `VERSION` and `CHANGELOG.md` when missing, and `setup.js` (PR ruleset and branch protection) when a GitHub token is available |
+
+Options: `--sonar [--sonar-org ORG]` (personal only: `sonar-project.properties` and the SonarCloud job),
+`--skip-github`, `--skip-codex`, `--repo owner/repo`, `--with-experimental`, `--runs-on`,
+`--branches`, `--secret-ignore`, `--skip-baseline`, `--force`, `--dry-run`, `--json`.
+
+- No mode commits: review with `git status` and commit.
+- Running it again updates only the gate's files and reuses the options saved in `policy.install`.
+  A project file with the same name as a gate file is overwritten only with `--force`.
+- Without a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`) the remote step is skipped with a warning.
+- `QualityGate.ps1 -Init` still works and calls `qg init --mode personal` (`-Company` → `--mode company`).
+  `-Fix` and `-Hook` call `qg fix` and `qg hook`.
+
+#### Core vs experimental
+
+The catalog lives in `scripts/lib/catalog.cjs`. init copies only the core; `--with-experimental`
+(or `policy.install.experimental: true`) adds the rest. An experimental script already installed is not
+deleted: init stops updating it and warns.
+
+| Script | Kind | Purpose |
+|--------|------|---------|
+| `qg.cjs`, `init.cjs`, `doctor.cjs`, `configure-project.cjs`, `bootstrap-repo.cjs`, `setup.js` | core | CLI, install, diagnosis and GitHub |
+| `quality-gate.js`, `diff-coverage-gate.cjs`, `test-coverage-ci.cjs`, `check-syntax.cjs` | core | ratchet, diff coverage, syntax |
+| `local-validate.cjs`, `secret-scan.cjs`, `commit-lint.cjs`, `git-hooks.cjs`, `hook.cjs` | core | local validation, secrets, commits, hooks |
+| `pr-comment.js`, `pr-size.cjs`, `pr-snapshot.cjs`, `babysit-loop.cjs`, `ci-diagnose.cjs` | core | PR and CI |
+| `pr-ai-review.cjs`, `pr-inline-suggest.cjs`, `new-code-findings.cjs`, `new-code-duplication.cjs`, `lockfile-new-deps.cjs`, `flaky-detect.cjs` | core | extra workflows |
+| `dashboard.cjs`, `dashboard-tui.mjs`, `dashboard-publish.cjs`, `menu-tui.mjs`, `build-tui.mjs`, `qg-status.cjs` | core | dashboards |
+| `fleet-github.cjs`, `fleet.cjs`, `dependabot-consolidate.cjs`, `docker-gate.cjs`, `metrics-snapshot.cjs`, `license-audit.cjs`, `install-scripts-audit.cjs` | core | fleet, Docker, audits |
+| `ai-evals-gate.cjs`, `eval-sample.cjs` | experimental | prompt/skill gate with a dataset (`.quality-gate/evals/`) |
+| `ast-graph.cjs`, `boundary-gate.cjs` | experimental | import graph and boundary rules (`lib/ast-parser.cjs`, `lib/boundary-rules.cjs`) |
+
+#### Commands
+
+`qg fix` (linters and formatters in fix mode) and `qg hook install|uninstall|status`
+(`status` shows where git looks for hooks, honoring `core.hooksPath`). The hook goes where git reads it
+(`git rev-parse --git-path hooks`), so `core.hooksPath` and linked worktrees work. If `core.hooksPath`
+points to husky (`.husky/_`), the installer writes nothing and tells you the line to add to `.husky/pre-push`.
+
 ### Policy: `.quality-gate/policy.json`
 
 The policy is the contract between the repository and the gates. Every key is optional; missing keys take safe defaults. The main sections:

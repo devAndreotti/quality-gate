@@ -20,7 +20,7 @@ Estes checks estão na proteção de branch e bloqueiam o merge: `Tests & ratche
 - `quality-gate.js`: ratchet (check, update, init). A cobertura só pode subir em relação a `scripts/baseline.json`.
 - `test-coverage-ci.cjs`: converte o LCOV em resumo.
 - `diff-coverage-gate.cjs`: exige 90% de cobertura nas linhas que o PR adiciona (bloqueante).
-- `new-code-findings.cjs`: lista achados de lint só nas linhas que o PR adiciona (advisory).
+- `new-code-findings.cjs` / `new-code-duplication.cjs`: achados de lint e clones do jscpd só nas linhas que o PR adiciona (modo em `ci.newCodeFindings`: advisory ou block).
 
 **Segurança e dependências**
 - `secret-scan.cjs`: procura credenciais na árvore (`--all`), no diff (`--diff`) e em todo o histórico (`--history`, com allowlist exata em `.quality-gate/secret-history-allow.json`).

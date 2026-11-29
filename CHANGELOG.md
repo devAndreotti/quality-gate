@@ -20,6 +20,29 @@
 - Fixed: `qg-init` on a repo without `.quality-gate/policy.json` failed with ENOENT in `configure-project`.
 - Fixed: `qg-init` overwrote the project's `CHANGELOG.md`.
 - `doctor` in company mode no longer requires FUNDING, Sonar, `.codex` or a root `VERSION`.
+- Windows: the whole test suite passes on Windows. `new-code-findings` runs the project's ESLint through Node instead of `npx` (which failed with ENOENT on Windows), and `QG_GH` points `qg fleet` and `qg status` to a `gh` binary (a `.js/.cjs/.mjs` path runs with the current Node).
+- `git-hooks.cjs` installs into the directory git really reads (`git rev-parse --git-path hooks`): honors `core.hooksPath` and, in a linked worktree, the shared hooks. With a husky `core.hooksPath` it writes nothing and prints what to add to `.husky/<hook>` (exit 1).
+- `qg doctor` has a "Gerenciador de pacotes" check: yarn/pnpm that does not run (e.g. Node 25+ without corepack) is a warning with the fix (`corepack yarn`, `npm i -g corepack` or the shim). Also in `--json`.
+- `local-validate --staged` (`qg pr --staged`) checks only the staged files (secret-scan, Prettier, ESLint) with the steps in parallel; nothing staged exits 0.
+- Dev: `npm test` runs the suite with coverage (what the pre-push `quality-gate-check` needs); `@types/node` is a devDependency and `npm run typecheck` passes with 0 errors.
+- Secret scan: accepted findings live in `.quality-gate/secrets-baseline.json` (one fingerprint per finding: rule + file + hash of the normalized line, never the secret). `--all --update-baseline` (or `qg secrets --update-baseline`) writes it; the scan then fails only on new findings, reports "N accepted by the baseline" and flags stale entries. Moving a line keeps it accepted. A corrupt baseline exits 2.
+- Secret scan: a `qg:allow [reason]` comment at the end of a line (`//`, `#`, `/*`, `<!--`) ignores that line in `--all`, `--diff` and `--history`.
+- SARIF 2.1.0 output: `secret-scan.cjs --sarif <file>` (`qg-secrets`, masked values, `partialFingerprints` equal to the baseline fingerprint) and `quality-gate.js check --sarif <file>` (`qg-ratchet`, one result per regressed metric). The gate workflows and the installed workflow template upload them with `github/codeql-action/upload-sarif` pinned by SHA, with `continue-on-error` so repos without code scanning are not broken.
+- Secret scan: high-entropy values assigned to suspicious names (`secret`, `token`, `key`, `password`, `senha`…) and known tokens encoded in base64 are reported as advisory warnings (`passed-with-warnings`, exit 0). UUIDs, hex hashes, `sha*-` integrity values, lockfiles and lines over 1000 characters are skipped. `policy.secretScan.entropy: false` turns both off.
+- `policy.ci.newCodeFindings` (`advisory` by default, or `block`) decides whether lint findings on lines added by the PR fail the job. `--strict` still forces blocking.
+- Added `scripts/new-code-duplication.cjs` (`qg newdup`): jscpd clones that touch added lines, same advisory/block mode; skips with a warning when jscpd is not installed. `qg newcode` runs `new-code-findings.cjs`; both default to `--base origin/<base branch>`.
+- The Stryker pilot runs incrementally, with its state cached in CI, and only on the pilot files a PR changes (advisory job `Mutação incremental`).
+- Added `qg babysit [PR]`: one PR diagnosis cycle (`babysit-loop.cjs --pr N --once`); the default PR is the current branch's, and without a PR it exits 2. Menu item `[b]`. `babysit-loop.cjs` accepts a bare number (`babysit-loop.cjs 7`) and its human output is in pt-BR.
+- Fleet, dashboard and project HTML flag a run `queued` for more than `QG_QUEUE_ALERT_MIN` minutes (default 60): `parado` (⏸) in the fleet, "na fila há 3 h — runner offline?" and, for `self-hosted` jobs, the repo runners (or the command to check them). `queued` field in the JSON and the history.
+- The fleet shows the OpenSSF Scorecard score ("scorecard" column, ≥7 green, ≥4 yellow, <4 red, `—` without a score) and, in the HTML, the checks below 5. 3 s timeout, in parallel; `QG_SCORECARD=0` turns it off. `scorecard` field in the JSON and the history.
+- Added `qg init --mode personal`: the old `QualityGate.ps1 -Init` in Node (Windows and Linux, no PowerShell), with `--sonar`, `--skip-github`, `--skip-codex` and `--repo`.
+- Core vs experimental catalog (`scripts/lib/catalog.cjs`): init copies only the core and `--with-experimental` adds the rest.
+- Added `qg fix` and `qg hook install|uninstall|status` (`scripts/hook.cjs`, honors `core.hooksPath`).
+- `setup.js --skip-github`; without `GITHUB_TOKEN` setup does only the local part and does not fail.
+- Changed: `QualityGate.ps1 -Init`, `-Fix` and `-Hook` delegate to `qg.cjs`; the interactive wizard is gone. `-SkipCommit` and `-Yes` are ignored (init does not commit).
+- Changed: personal mode no longer copies `sonar-project.properties` without `--sonar` (and `doctor` does not require it when `policy.install.sonar` is false), does not overwrite the project's `VERSION`, `CHANGELOG.md`, `dependabot.yml`, `FUNDING.yml` and `copilot-instructions.md`, and does not bring the gate's `baseline.json`.
+- Fixed: `QualityGate.ps1 help` (or any bare word) fell into `-Hook help` and installed the pre-push hook; it now shows the help (exit 2 for an unknown word).
+- Policy schema: `ci.newCodeFindings`, `secretScan.entropy` and `install.mode: personal` (with `experimental`, `sonar`, `sonarOrg`).
 
 ## 1.0.0 - 2026-05-24
 

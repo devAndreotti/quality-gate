@@ -107,26 +107,14 @@ flowchart LR
 
 ## Configuração
 
-### 1. Inicialização e Scaffold
+### 1. Instalação
 
-Copie os scripts e workflows para o seu repositório de destino e inicialize a política:
+Rode do checkout do gate, de dentro do projeto (Node ou python-uv, raiz de um repo git):
 
-```bash
-# Execução direta com o script de setup automático
-node scripts/setup.js --repo=OWNER/REPO --skip-sonar
-```
-
-Ou utilizando o fluxo de aliases em PowerShell com o perfil PowerShell local:
-
-```powershell
-qg-init -Yes -Repo OWNER/REPO -SkipBaseline -SkipCommit
-```
-
-#### Modo company (repo de empresa, sem PowerShell)
-
-Instala só o gate: `scripts/`, `.quality-gate/` e o workflow `quality-gate.yml`. Não instala Sonar,
-os outros workflows, `FUNDING.yml`, Dependabot nem `.codex`. Também não commita e não chama o GitHub.
-O gerenciador de pacotes vem do lockfile (npm, pnpm, Yarn 1 ou Yarn 2+), e a versão do Node vem do `.nvmrc`.
+| Modo | Comando | O que instala |
+|------|---------|---------------|
+| company (padrão) | `qg init` | `scripts/`, `.quality-gate/`, o workflow do gate e o script `qg` do package.json. Sem Sonar, sem workflows extras, sem FUNDING/dependabot/.codex, sem GitHub |
+| personal | `qg init --mode personal` | o mesmo, mais `.github/` (CodeQL, Semgrep, Scorecard, secret scan, extras), `.codex/`, `VERSION` e `CHANGELOG.md` se não existirem, e o `setup.js` (ruleset de PR e branch protection) quando houver token do GitHub |
 
 ```bash
 # de dentro do repo alvo, chamando o checkout do quality-gate
@@ -134,9 +122,44 @@ node <quality-gate>/scripts/qg.cjs init --runs-on self-hosted,<label> --branches
 node scripts/qg.cjs doctor
 ```
 
-Rodar o `init` de novo atualiza os scripts e reaproveita as opções gravadas em `policy.install`.
-Se o projeto já tiver um arquivo com o mesmo nome de um script do gate, o init para e lista os conflitos (`--force` sobrescreve).
-No PowerShell: `qg-init -Company -RunsOn self-hosted,<label> -Branches dev,main`.
+Opções: `--sonar [--sonar-org ORG]` (só personal: `sonar-project.properties` e o job SonarCloud),
+`--skip-github`, `--skip-codex`, `--repo owner/repo`, `--with-experimental`, `--runs-on`,
+`--branches`, `--secret-ignore`, `--skip-baseline`, `--force`, `--dry-run`, `--json`.
+O gerenciador de pacotes vem do lockfile (npm, pnpm, Yarn 1 ou Yarn 2+), e a versão do Node vem do `.nvmrc`.
+
+- Nenhum modo commita: revise com `git status` e commite.
+- Rodar de novo atualiza só os arquivos do gate e reaproveita as opções gravadas em `policy.install`.
+  Arquivo do projeto com o mesmo nome de um do gate só é sobrescrito com `--force`.
+- Sem token do GitHub (`GITHUB_TOKEN`, `GH_TOKEN` ou `gh auth token`) a etapa remota é pulada com aviso.
+- `QualityGate.ps1 -Init` continua funcionando e chama `qg init --mode personal` (`-Company` → `--mode company`).
+  `-Fix` e `-Hook` chamam `qg fix` e `qg hook`.
+
+#### Núcleo x experimental
+
+O catálogo fica em `scripts/lib/catalog.cjs`. O init copia só o núcleo; `--with-experimental`
+(ou `policy.install.experimental: true`) inclui o resto. Experimental já instalado não é apagado:
+o init para de atualizá-lo e avisa.
+
+| Script | Tipo | Para que serve |
+|--------|------|----------------|
+| `qg.cjs`, `init.cjs`, `doctor.cjs`, `configure-project.cjs`, `bootstrap-repo.cjs`, `setup.js` | core | CLI, instalação, diagnóstico e GitHub |
+| `quality-gate.js`, `diff-coverage-gate.cjs`, `test-coverage-ci.cjs`, `check-syntax.cjs` | core | ratchet, cobertura do diff, sintaxe |
+| `local-validate.cjs`, `secret-scan.cjs`, `commit-lint.cjs`, `git-hooks.cjs`, `hook.cjs` | core | validação local, segredos, commits, hooks |
+| `pr-comment.js`, `pr-size.cjs`, `pr-snapshot.cjs`, `babysit-loop.cjs`, `ci-diagnose.cjs` | core | PR e CI |
+| `pr-ai-review.cjs`, `pr-inline-suggest.cjs`, `new-code-findings.cjs`, `new-code-duplication.cjs`, `lockfile-new-deps.cjs`, `flaky-detect.cjs` | core | workflows extras |
+| `dashboard.cjs`, `dashboard-tui.mjs`, `dashboard-publish.cjs`, `menu-tui.mjs`, `build-tui.mjs`, `qg-status.cjs` | core | painéis |
+| `fleet-github.cjs`, `fleet.cjs`, `dependabot-consolidate.cjs`, `docker-gate.cjs`, `metrics-snapshot.cjs`, `license-audit.cjs`, `install-scripts-audit.cjs` | core | frota, Docker, auditorias |
+| `ai-evals-gate.cjs`, `eval-sample.cjs` | experimental | gate de prompts/skills com dataset (`.quality-gate/evals/`) |
+| `ast-graph.cjs`, `boundary-gate.cjs` | experimental | grafo de imports e regras de fronteira (`lib/ast-parser.cjs`, `lib/boundary-rules.cjs`) |
+
+#### Comandos
+
+`qg fix` (linters e formatters em modo fix) e `qg hook install|uninstall|status`
+(`status` mostra onde o git procura os hooks, respeitando `core.hooksPath`). O hook vai para onde o
+git lê (`git rev-parse --git-path hooks`), então `core.hooksPath` e worktrees ligados funcionam. No
+Windows, o Git for Windows roda o hook com o próprio `sh`; não precisa de bit de execução. Se o
+`core.hooksPath` apontar para o husky (`.husky/_`), o instalador não grava nada e diz a linha a pôr em
+`.husky/pre-push`.
 
 No projeto instalado, `node scripts/qg.cjs` sem argumentos abre um menu interativo (↑/↓ ou a letra do atalho, `q` sai).
 `qg help` lista os comandos e `qg help <comando>` detalha um deles. Num projeto com o gate instalado, `yarn qg <comando>` (ou `npm run qg`) roda a cópia do projeto; o `qg` de um checkout do gate repassa para ela e avisa se estiver desatualizada. `qg dashboard` é o painel ao vivo no terminal (`h` abre o HTML), `qg html` gera
@@ -145,7 +168,19 @@ No projeto instalado, `node scripts/qg.cjs` sem argumentos abre um menu interati
 `qg fleet` mostra vários repos no terminal e em `~/.local/share/quality-gate/fleet.html` (fora de qualquer repo, nunca vai para um commit). Os dados vêm do GitHub via `gh`, não das pastas locais. O catálogo vem de
 `.quality-gate/fleet-github.json` no projeto ou, se não existir, de `~/.config/quality-gate/fleet-github.json`;
 os repos podem ser `owner/nome`. Visual: a largura acompanha o terminal (`QG_WIDTH` força), `NO_COLOR` desliga
-as cores e `QG_NERD=1` liga os ícones Nerd Font.
+as cores e `QG_NERD=1` liga os ícones Nerd Font. `QG_GH=<caminho>` usa outro binário do `gh` (um caminho
+`.js`/`.cjs`/`.mjs` roda com o Node atual).
+
+A tabela marca `parado` (⏸) quando um run está na fila há mais de 1 h (`QG_QUEUE_ALERT_MIN` muda o limite, em minutos): quase sempre é runner offline. O painel (`qg dashboard`) e o HTML do projeto (`qg html`) mostram o mesmo aviso para a branch base e a branch atual. A coluna "scorecard" traz a nota pública do [OpenSSF Scorecard](https://scorecard.dev) (repos privados ficam com `—`); `QG_SCORECARD=0` desliga a consulta.
+
+`qg pr --staged` é o modo rápido para um pre-commit: checa só os arquivos do index (`secret-scan --diff`, `prettier --check` e `eslint --max-warnings=0` nos JS em stage), com os passos em paralelo e os binários do próprio projeto. Sem nada em stage, sai com 0 sem rodar nada.
+
+#### Segredos: baseline, qg:allow e SARIF
+
+- `qg secrets --update-baseline` aceita os achados atuais (fixtures antigas) em `.quality-gate/secrets-baseline.json`. Versione o arquivo: ele guarda só impressões digitais, nunca o segredo. Depois disso o scan falha só em vazamento novo; entradas que sumiram aparecem como "obsoleto" (rode `--update-baseline` de novo para limpar).
+- Para um falso positivo pontual, comente no fim da linha: `const k = "..." // qg:allow fixture de teste`.
+- `--sarif <arquivo>` (segredos e `quality-gate.js check`) gera SARIF 2.1.0. No CI o arquivo sobe para o code scanning do GitHub; sem code scanning habilitado o passo falha em silêncio (`continue-on-error`).
+- Alta entropia e tokens em base64 são avisos (não reprovam). Para desligar: `"secretScan": { "entropy": false }` na `policy.json`.
 
 ### 2. Variáveis de ambiente
 
@@ -197,7 +232,7 @@ node scripts/menu-tui.mjs
 
 ### O que fazer depois
 
-- **Monitorar com babysit-pr**: execute `node scripts/babysit-loop.cjs --pr <NUMERO> --once` para auditar se o PR está pronto para merge.
+- **Monitorar com babysit-pr**: `qg babysit` (ou `qg babysit 7`) roda um ciclo de diagnóstico do PR e diz o próximo passo; o loop contínuo (corrigir, pushar, esperar o CI) é feito pelo agente com a skill babysit-pr.
 - **Consolidar Dependabot**: use `node scripts/dependabot-consolidate.cjs --repo OWNER/REPO` para agrupar PRs semanais de dependências.
 - **Evolução de IA**: consulte a especificação técnica em [PLAN_QG_AI_GAPS_EVOLUTION.md](./PLAN_QG_AI_GAPS_EVOLUTION.md) para os próximos passos de análise semântica e evals.
 
@@ -405,6 +440,8 @@ node scripts\local-validate.cjs --project C:\caminho\meu-projeto-python --profil
 
 `local-validate` runs Python/uv checks, Node UI checks when `package.json` is detected, `node scripts/quality-gate.js check`, `node scripts/doctor.cjs --dry-run`, `git diff --check`, and `git status`. The quality-gate check only runs after successful pytest with fresh coverage. `qg-chk` and `qg-doc` are local PowerShell conveniences, not local validation dependencies.
 
+`--staged` (`qg pr --staged`) is the fast mode for a pre-commit: it checks only the files in the index — `secret-scan --diff`, `prettier --check` and `eslint --max-warnings=0` on the staged JS — running the steps in parallel with the project's own binaries. Nothing staged exits 0 without running anything.
+
 **Company repos (no persistent install)**: pass `--scripts-root <path to this repo's scripts folder>` to run `quality-gate.js`/`doctor.cjs` against a real clone with zero files copied or committed into it — `qg-init` is never run there. Add `--profile company` to also run an advisory `jscpd` cross-file duplication scan (`npx jscpd`, no install, non-blocking) covering what Sonar's duplication metric used to. Complexity/code-smell coverage comes from adding `eslint-plugin-sonarjs` to the target's own ESLint config — it flows through the existing `node:lint` step automatically, no extra flag needed.
 
 ```powershell
@@ -585,13 +622,29 @@ Roda a suíte `scripts/*.test.cjs` N vezes (`--runs`, default 3, máximo 10) no 
 - Teste em quarentena aparece na seção "em quarentena" do resumo e nunca conta como falha.
 - **A quarentena só separa a apresentação do relatório. Ela nunca faz o CI ignorar falha real** e não altera nenhum gate.
 
-## Achados de lint só no código novo
+## Achados só no código novo (lint e duplicação)
 
 ```bash
-node scripts/new-code-findings.cjs --base origin/main
+node scripts/new-code-findings.cjs --base origin/main      # ou: qg newcode
+node scripts/new-code-duplication.cjs --base origin/main   # ou: qg newdup
 ```
 
-Roda o ESLint nos `.js`/`.cjs`/`.mjs` alterados no PR e lista só os achados em linhas que o PR adicionou; achados antigos são contados, não listados. Opções: `--json`, `--strict` (sai com 1 se houver achado novo). Sem `--strict` é advisory. Erro de uso, de git ou do ESLint sai com 2. O job `Achados de lint no código novo (advisory)` em `quality-extras.yml` publica o resultado no sumário do PR e não é required check.
+`new-code-findings.cjs` roda o ESLint nos `.js`/`.cjs`/`.mjs` alterados no PR e lista só os achados em linhas que o PR adicionou; achados antigos são contados, não listados. `new-code-duplication.cjs` roda o jscpd do projeto (reporter JSON, relatório em `.quality-gate/reports/jscpd/`) e lista só os clones em que um dos trechos cruza linha adicionada; `--report <json>` reaproveita um relatório já gerado. Sem jscpd em `node_modules`, pula com aviso e sai com 0.
+
+O modo dos dois vem de `.quality-gate/policy.json`:
+
+```json
+{ "ci": { "newCodeFindings": "advisory" } }
+```
+
+- `advisory` (padrão, também sem a chave): lista e sai com 0.
+- `block`: sai com 1 se houver achado novo. `--strict` força `block` numa execução.
+
+Opções: `--json`. Erro de uso, de git, do ESLint/jscpd ou valor inválido na policy sai com 2. O job `Achados no código novo (lint e duplicação)` em `quality-extras.yml` publica os dois resultados no sumário do PR e falha só quando o modo é `block`; não é required check.
+
+## Mutação incremental (piloto, advisory)
+
+`stryker.pilot.config.mjs` usa `incremental: true` com o estado em `.quality-gate/reports/stryker-incremental.json` (ignorado). O job `Mutação incremental (advisory)` em `quality-extras.yml` restaura e salva esse arquivo com `actions/cache`; no PR roda só sobre os arquivos de `mutate` do piloto que o PR alterou (nenhum alterado: não roda) e, no push na `main`, o piloto inteiro, renovando o cache. Localmente: `npm run mutation:pilot`.
 
 ## Revisão com IA (opcional)
 
