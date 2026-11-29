@@ -27,6 +27,6 @@
 
 ## Phase 4: Polish
 
-- [ ] T011 lint, prettier, suíte inteira, diff coverage ≥ 90%
+- [X] T011 lint, prettier, suíte inteira, diff coverage ≥ 90%
 - [X] T012 Rodar `QG_WIDTH=100 node scripts/fleet-github.cjs` de verdade e conferir a tabela
-- [ ] T013 `docs-changes.md` com README/CHANGELOG
+- [X] T013 `docs-changes.md` com README/CHANGELOG
