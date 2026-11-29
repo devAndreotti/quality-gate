@@ -6,8 +6,12 @@
  * Usa CommonJS de proposito para rodar mesmo sem package.json com "type":"module".
  */
 
+const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+
+const { buildSpawnInvocation } = require('./local-validate.cjs');
+const { detectPackageManager } = require('./lib/package-manager.cjs');
 
 const {
   POLICY_PATH,
@@ -367,6 +371,45 @@ function checkDryRunSupport(root) {
   };
 }
 
+// yarn/pnpm vêm pelo corepack, que o Node 25+ não traz mais: `yarn` quebra com
+// "Cannot find module ...corepack/dist/yarn.js". npm vem com o Node e não é testado.
+function defaultRunPackageManager(bin, args) {
+  const call = buildSpawnInvocation({ file: bin, args });
+  return childProcess.spawnSync(call.file, call.args, { encoding: 'utf8', timeout: 30000 });
+}
+
+function packageManagerOf(root) {
+  const packagePath = path.join(root, 'package.json');
+  if (!fs.existsSync(packagePath)) return null;
+  const declared = /^(npm|pnpm|yarn)@/.exec(
+    JSON.parse(fs.readFileSync(packagePath, 'utf8')).packageManager || '',
+  );
+  return declared ? declared[1] : detectPackageManager(root).replace('yarn1', 'yarn');
+}
+
+function checkPackageManager(root, run = defaultRunPackageManager) {
+  const name = 'Gerenciador de pacotes';
+  const pm = packageManagerOf(root);
+  if (!pm) return { level: 'ok', name, detail: 'sem package.json', data: { packageManager: null } };
+  if (pm === 'npm')
+    return { level: 'ok', name, detail: 'npm (vem com o Node)', data: { packageManager: pm } };
+  const res = run(pm, ['--version']);
+  if (!res.error && res.status === 0) {
+    return { level: 'ok', name, detail: `${pm} ${String(res.stdout).trim()}`, data: { packageManager: pm } };
+  }
+  // A linha útil do stack do node é a do erro ("Error: Cannot find module ..."), não a primeira.
+  const lines = res.error
+    ? [res.error.message]
+    : String(res.stderr || res.stdout || `exit ${res.status}`).split(/\r?\n/);
+  const reason = lines.find((line) => /error/i.test(line)) || lines.find((line) => line.trim());
+  return {
+    level: 'warn',
+    name,
+    detail: `${pm} --version falhou (${reason}); rode "corepack ${pm} ...", instale o corepack com "npm i -g corepack" ou use o shim do ${pm}`,
+    data: { packageManager: pm, error: reason },
+  };
+}
+
 function checkReleaseReadiness(checks) {
   const blockers = checks.filter((check) => check.level !== 'ok').map((check) => check.name);
   return {
@@ -414,6 +457,7 @@ function analyzeQualityGate(options = {}) {
     safeCheck('Modo de modulo Node', () => checkModuleMode(root)),
     safeCheck('Dry-run de scripts mutaveis', () => checkDryRunSupport(root)),
     safeCheck('TUI rico (ink)', () => checkRichTui(root)),
+    safeCheck('Gerenciador de pacotes', () => checkPackageManager(root, options.runPackageManager)),
   );
   if (options.release) {
     checks.push(checkReleaseReadiness(checks));
@@ -500,6 +544,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  checkPackageManager,
+  defaultRunPackageManager,
   renderReport,
   analyzeQualityGate,
   checkProjectSurfaces,
