@@ -26,6 +26,10 @@
 
 ![Banner do Quality Gate](./Banner.png)
 
+<p align="center">
+  <a href="https://devandreotti.github.io/quality-gate/guia.html"><b>📖 Guia completo do qg</b></a>: o que é, como instalar, modos company e personal, os 17 comandos e como usar com IA.
+</p>
+
 > "Software de verdade precisa de garantias matemáticas na base, não de promessas de LLMs. IA auxilia nas exceções; CPU pura e determinismo cuidam do portão." (filosofia Akita Way)
 
 ---

@@ -26,6 +26,10 @@
 
 ![Quality Gate banner](./Banner.png)
 
+<p align="center">
+  <a href="https://devandreotti.github.io/quality-gate/guia.html"><b>📖 Full qg guide</b></a> (in Portuguese): what it is, install, company and personal modes, the 17 commands and how to use it with AI.
+</p>
+
 > "Real software needs mathematical guarantees at its base, not promises from LLMs. AI helps with the exceptions; plain CPU and determinism guard the gate." (Akita Way)
 
 ---

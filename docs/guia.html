@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Guia do Quality Gate: o que é, como instalar, modos company e personal, os 17 comandos do qg e como passar o contexto para a IA.">
+<title>Guia do qg</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: trilho de navegação fixo à esquerda + coluna de leitura; no celular o trilho vira barra horizontal no topo. Paleta do banner (carvão + brasa), dark-first. */
+:root{
+  --bg:#0d0b0c; --panel:#161213; --panel-2:#1d1718; --line:#2c2325;
+  --fg:#ece6e4; --muted:#a39a98; --dim:#6f6563;
+  --ember:#ef4444; --ember-2:#f97316; --ember-soft:rgba(239,68,68,.12);
+  --ok:#4ade80; --warn:#fbbf24; --info:#67e8f9;
+  --code-bg:#0a0809;
+  --f-display:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;
+  --f-body:"Inter",ui-sans-serif,system-ui,"Segoe UI",sans-serif;
+  --f-mono:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){
+  --bg:#faf7f6; --panel:#ffffff; --panel-2:#f4eeec; --line:#e6dcd9;
+  --fg:#1c1516; --muted:#5d5250; --dim:#8a7f7d;
+  --ember:#c81e1e; --ember-2:#c2410c; --ember-soft:rgba(200,30,30,.08);
+  --ok:#15803d; --warn:#a16207; --info:#0e7490; --code-bg:#1a1415; color-scheme:light}}
+:root[data-theme="light"]{
+  --bg:#faf7f6; --panel:#ffffff; --panel-2:#f4eeec; --line:#e6dcd9;
+  --fg:#1c1516; --muted:#5d5250; --dim:#8a7f7d;
+  --ember:#c81e1e; --ember-2:#c2410c; --ember-soft:rgba(200,30,30,.08);
+  --ok:#15803d; --warn:#a16207; --info:#0e7490; --code-bg:#1a1415; color-scheme:light}
+
+*{box-sizing:border-box}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+img{max-width:100%}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{background:var(--bg);color:var(--fg);font:15.5px/1.65 var(--f-body);margin:0}
+a{color:var(--ember-2);text-underline-offset:3px}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--ember-2);outline-offset:2px;border-radius:4px}
+h1,h2,h3{font-family:var(--f-display);line-height:1.15;text-wrap:balance;margin:0}
+h2{font-size:clamp(26px,3.2vw,34px);letter-spacing:-.01em}
+h3{font-size:19px}
+p{margin:0}
+code,kbd{font-family:var(--f-mono);font-size:.88em}
+:not(pre)>code{background:var(--panel-2);border:1px solid var(--line);padding:1px 6px;border-radius:5px;white-space:nowrap}
+
+.shell{display:grid;grid-template-columns:250px minmax(0,1fr);max-width:1240px;margin:0 auto;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+nav.rail{position:sticky;top:env(safe-area-inset-top,0px);align-self:start;height:100vh;overflow:auto;padding-block:28px;padding-right:24px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font:700 18px var(--f-display);margin-bottom:22px;color:var(--fg);text-decoration:none}
+.rail ol{list-style:none;margin:0;padding:0;display:grid;gap:2px;counter-reset:s}
+.rail li a{display:flex;gap:10px;align-items:baseline;padding:7px 10px;border-radius:7px;color:var(--muted);text-decoration:none;font-size:14px}
+.rail li a::before{counter-increment:s;content:counter(s);font:600 11px var(--f-mono);color:var(--dim);min-width:12px}
+.rail li a:hover,.rail li a.on{background:var(--ember-soft);color:var(--fg)}
+.rail li a.on::before{color:var(--ember)}
+.theme{margin-top:22px;display:flex;gap:6px}
+.theme button{flex:1;font:500 12px var(--f-body);padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--muted);cursor:pointer}
+.theme button[aria-pressed="true"]{color:var(--fg);border-color:var(--ember)}
+
+main{min-width:0;padding-block:28px 80px;padding-left:48px;display:grid;gap:88px}
+section{display:grid;gap:22px;min-width:0}
+.eyebrow{margin-bottom:-12px;font:600 12px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ember)}
+h2+.lead{margin-top:-8px}
+section>h3{margin-top:10px}
+.lead{font-size:17px;color:var(--muted);max-width:68ch}
+.prose{max-width:70ch;color:var(--muted)}
+.prose b{color:var(--fg);font-weight:600}
+
+/* hero */
+.hero .eyebrow{margin-bottom:-8px}
+.hero{display:grid;gap:22px;padding:34px;border-radius:16px;border:1px solid var(--line);
+  background:radial-gradient(600px 260px at 100% 0%,rgba(239,68,68,.22),transparent 70%),radial-gradient(400px 200px at 80% 100%,rgba(249,115,22,.12),transparent 70%),var(--panel)}
+.hero h1{display:flex;align-items:center;gap:14px;font-size:clamp(34px,5vw,52px);letter-spacing:-.02em}
+.hero h1 svg{flex:none}
+.pitch{font-size:clamp(17px,2vw,20px);max-width:60ch}
+.pitch b{color:var(--ember-2);font-weight:600}
+.facts{display:flex;flex-wrap:wrap;gap:8px}
+.fact{display:inline-flex;align-items:center;gap:7px;font-size:13px;padding:6px 11px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--muted);white-space:nowrap}
+.fact i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+
+/* passos de instalação */
+.steps{display:grid;gap:14px;counter-reset:st}
+.step{display:grid;grid-template-columns:40px minmax(0,1fr);gap:14px;align-items:start}
+.step::before{counter-increment:st;content:counter(st);display:grid;place-items:center;width:36px;height:36px;border-radius:10px;font:700 16px var(--f-display);color:#fff;background:linear-gradient(135deg,var(--ember-2),var(--ember))}
+.step>div{display:grid;gap:8px;min-width:0}
+.step h3{font-size:17px;margin-top:6px}
+.step p{color:var(--muted)}
+
+/* abas */
+.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.tabs button{font:500 13.5px var(--f-body);padding:8px 14px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);cursor:pointer;margin-bottom:-1px}
+.tabs button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--ember)}
+
+/* código */
+.code{position:relative;background:var(--code-bg);border:1px solid #2a2123;border-radius:10px;min-width:0;overflow:hidden}
+.code pre{margin:0;padding:14px 16px;overflow-x:auto;font:13.5px/1.7 var(--f-mono);color:#e9e2df}
+.code .c{color:#7d726f}.code .p{color:#fb923c}.code .k{color:#67e8f9}
+.code .bar{display:flex;align-items:center;gap:6px;padding:7px 10px 7px 14px;border-bottom:1px solid #2a2123}
+.code .bar i{width:9px;height:9px;border-radius:50%;background:#3a2f31}
+.code .bar span{margin-left:6px;font:500 11px var(--f-mono);color:#7d726f;letter-spacing:.04em}
+.copy{margin-left:auto;font:500 11.5px var(--f-body);padding:3px 10px;border-radius:6px;border:1px solid #3a2f31;background:#1d1718;color:#cfc6c3;cursor:pointer}
+.copy:hover{color:#fff;border-color:#ef4444}
+
+/* FAQ */
+.faq{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.qa{padding:18px 20px;border-radius:12px;border:1px solid var(--line);background:var(--panel);display:grid;gap:8px;align-content:start}
+.qa h3{font-size:16.5px}
+.qa p{color:var(--muted);font-size:14.5px}
+.qa .tag{justify-self:start;font:600 11px var(--f-mono);letter-spacing:.08em;padding:2px 8px;border-radius:5px}
+.tag.no{background:rgba(74,222,128,.12);color:var(--ok)}
+.tag.opt{background:rgba(103,232,249,.12);color:var(--info)}
+.tag.yes{background:var(--ember-soft);color:var(--ember)}
+
+/* fluxos */
+.flows{display:grid;gap:12px}
+details.flow{border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+details.flow summary{cursor:pointer;list-style:none;padding:16px 20px;display:flex;gap:14px;align-items:center}
+details.flow summary::-webkit-details-marker{display:none}
+details.flow summary .ico{flex:none;width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--ember-soft)}
+details.flow summary b{font:600 16px var(--f-display);display:block}
+details.flow summary small{color:var(--muted);font-size:13.5px}
+details.flow summary::after{content:"+";margin-left:auto;font:400 22px var(--f-mono);color:var(--dim)}
+details.flow[open] summary::after{content:"−"}
+.track{display:grid;gap:0;padding:0 20px 20px 68px}
+.node{position:relative;padding:0 0 16px 22px;border-left:2px solid var(--line);display:grid;gap:6px;min-width:0}
+.node:last-child{border-left-color:transparent;padding-bottom:0}
+.node::before{content:"";position:absolute;left:-7px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--bg);border:2px solid var(--ember-2)}
+.node.end::before{background:var(--ok);border-color:var(--ok)}
+.node p{color:var(--muted);font-size:14.5px}
+.node .who{font:600 11px var(--f-mono);letter-spacing:.08em;color:var(--dim);text-transform:uppercase}
+
+/* comandos */
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.search{flex:1 1 240px;display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel)}
+.search input{flex:1;min-width:0;border:0;background:none;color:var(--fg);font:15px var(--f-body);outline:none}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{font:500 13px var(--f-body);padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted);cursor:pointer}
+.chips button[aria-pressed="true"]{color:var(--fg);border-color:var(--ember);background:var(--ember-soft)}
+.cmds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.cmd{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:18px 20px;display:grid;gap:10px;align-content:start;min-width:0}
+.cmd header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cmd header code{font:600 16px var(--f-mono);background:none;border:0;padding:0;color:var(--fg)}
+.key{font:600 11.5px var(--f-mono);padding:2px 7px;border-radius:5px;border:1px solid var(--line);color:var(--muted)}
+.grp{margin-left:auto;font:600 10.5px var(--f-mono);letter-spacing:.1em;text-transform:uppercase}
+.grp.v{color:var(--ember-2)}.grp.p{color:var(--info)}.grp.m{color:#c084fc}
+.cmd .title{font-weight:600}
+.cmd p{color:var(--muted);font-size:14.5px}
+.cmd dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:13.5px}
+.cmd dt{color:var(--dim);font:600 11px var(--f-mono);letter-spacing:.06em;text-transform:uppercase;padding-top:3px}
+.cmd dd{margin:0;color:var(--muted);min-width:0}
+.cmd .code pre{font-size:12.8px;padding:10px 12px}
+.empty{padding:30px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px}
+.exits{display:flex;flex-wrap:wrap;gap:10px}
+.exit{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-size:14px}
+.exit b{font:700 18px var(--f-mono)}
+
+/* IA */
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.mode{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:18px 20px;display:grid;gap:8px;align-content:start}
+.mode h3{font-size:16.5px}
+.mode p{color:var(--muted);font-size:14.5px}
+.files{display:grid;gap:8px}
+.file{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:14px;padding:10px 14px;border-radius:9px;background:var(--panel);border:1px solid var(--line);font-size:14px}
+.file code{white-space:normal;word-break:break-all}
+.file span{color:var(--muted)}
+
+/* tabelas */
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:560px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 11.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);background:var(--panel-2)}
+tr:last-child td{border-bottom:0}
+td:first-child{white-space:nowrap}
+td{color:var(--muted)}
+
+.modecards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.mcard{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:20px;display:grid;gap:10px;align-content:start;min-width:0}
+.mcard.hot{border-color:color-mix(in srgb,var(--ember) 45%,var(--line));background:linear-gradient(var(--ember-soft),var(--ember-soft)),var(--panel)}
+.mcard header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mcard header code{font:600 15px var(--f-mono);background:none;border:0;padding:0;color:var(--fg)}
+.mcard p{color:var(--muted);font-size:14.5px}
+table.cmp td:nth-child(n+2),table.cmp th:nth-child(n+2){text-align:center;white-space:nowrap;width:120px}
+table.cmp td:first-child{white-space:normal}
+td.y{color:var(--ok);font-weight:600}
+td.n{color:var(--dim)}
+td.o{color:var(--warn);font-size:13px;white-space:normal!important}
+.why{display:inline-flex;align-items:center;gap:5px;font:inherit;color:inherit;background:none;border:0;border-bottom:1px dashed currentColor;padding:0 0 1px;cursor:help}
+.why:hover,.why:focus-visible{color:var(--fg)}
+#tip{position:fixed;z-index:20;max-width:300px;padding:10px 12px;border-radius:9px;background:var(--panel-2);color:var(--fg);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.35);font:13.5px/1.5 var(--f-body);text-align:left;white-space:normal;pointer-events:none}
+.shot{border-radius:12px;border:1px solid var(--line);overflow:hidden;background:var(--code-bg)}
+.shot img{display:block;width:100%;height:auto}
+.shot figcaption{font-size:13px;color:var(--muted);background:var(--panel);padding:8px 14px;border-top:1px solid var(--line)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+figure{margin:0}
+
+.trouble{display:grid;gap:10px}
+.tr{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:18px;padding:14px 18px;border-radius:10px;border:1px solid var(--line);background:var(--panel)}
+.tr b{font-weight:600}
+.tr p{color:var(--muted);font-size:14.5px}
+footer{color:var(--dim);font-size:13.5px;border-top:1px solid var(--line);padding-top:24px;margin-top:12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 24px;align-items:center}
+footer .author{display:flex;align-items:center;gap:12px;min-width:0}
+footer .author svg{flex:none}
+footer .author div{display:grid;gap:2px;min-width:0}
+footer .author b{font:700 15px var(--f-display);color:var(--fg)}
+footer .author span{color:var(--muted)}
+footer .flinks{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px}
+footer .flinks a{white-space:nowrap}
+footer .fnote{grid-column:1/-1;color:var(--dim)}
+@media (max-width: 560px){footer{grid-template-columns:minmax(0,1fr)}footer .flinks{flex-direction:column;gap:8px}}
+
+@media (max-width: 900px){
+  .rail li a::before{display:none}
+  .theme button{flex:none;padding:5px 9px}
+  .shell{grid-template-columns:minmax(0,1fr)}
+  nav.rail{position:sticky;top:env(safe-area-inset-top,0px);height:auto;z-index:5;background:var(--bg);border-right:0;border-bottom:1px solid var(--line);padding-block:10px;padding-right:0;display:flex;align-items:center;gap:12px;overflow-x:auto}
+  .brand{margin:0;flex:none}
+  .rail ol{display:flex;gap:2px}
+  .rail li a{white-space:nowrap;padding:6px 9px}
+  .theme{margin:0;flex:none}
+  main{padding-left:0;gap:64px}
+  .faq,.cmds,.modes,.two,.modecards{grid-template-columns:minmax(0,1fr)}
+  .file,.tr{grid-template-columns:minmax(0,1fr);gap:4px}
+  .hero{padding:22px}
+  .track{padding:0 16px 18px 26px}
+  details.flow summary{padding:14px 16px}
+  details.flow > div[style]{padding:0 16px 16px!important}
+}
+@media (max-width: 560px){
+  body{font-size:15px}
+  .step{grid-template-columns:30px minmax(0,1fr);gap:12px}
+  .step::before{width:30px;height:30px;font-size:14px;border-radius:8px}
+  .step h3{margin-top:3px}
+  .fact{font-size:12.5px;padding:5px 10px}
+  .hero{padding:18px;gap:16px}
+  .cmd,.qa,.mode{padding:16px}
+  .exits{display:grid;grid-template-columns:1fr}
+  .code pre{font-size:12.5px;padding:12px 14px}
+}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+</style>
+</head>
+<body>
+<div class="shell">
+<nav class="rail" aria-label="Seções">
+  <a class="brand" href="#inicio">
+    <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f97316"/><stop offset="1" stop-color="#dc2626"/></linearGradient></defs><path d="M12 2.5 4 5.5v6c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10v-6z" fill="url(#lg)"/><path d="m8.3 12.2 2.5 2.5 5-5.2" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    qg
+  </a>
+  <ol>
+    <li><a href="#inicio">O que é e instalar</a></li>
+    <li><a href="#modos">Qual modo escolher</a></li>
+    <li><a href="#depois">Instalei, e agora?</a></li>
+    <li><a href="#fluxos">Fluxos do dia a dia</a></li>
+    <li><a href="#comandos">Os 17 comandos</a></li>
+    <li><a href="#ia">Contexto para a IA</a></li>
+    <li><a href="#config">Configuração</a></li>
+    <li><a href="#problemas">Problemas comuns</a></li>
+  </ol>
+  <div class="theme" role="group" aria-label="Tema">
+    <button type="button" data-t="system" aria-pressed="true">Auto</button>
+    <button type="button" data-t="dark" aria-pressed="false">Escuro</button>
+    <button type="button" data-t="light" aria-pressed="false">Claro</button>
+  </div>
+</nav>
+
+<main>
+
+<!-- 1 -->
+<section id="inicio">
+  <div class="hero">
+    <span class="eyebrow">Quality Gate · CLI qg</span>
+    <h1>
+      <svg width="48" height="48" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="hg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f97316"/><stop offset="1" stop-color="#dc2626"/></linearGradient></defs><path d="M12 2.5 4 5.5v6c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10v-6z" fill="url(#hg)"/><path d="m8.3 12.2 2.5 2.5 5-5.2" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Guia do qg
+    </h1>
+    <p class="pitch">Uma régua de qualidade que roda <b>igual no seu PC e no CI</b>: a cobertura de testes só sobe, segredo novo não entra, o código novo passa no lint e o PR chega revisado.</p>
+    <p class="prose">O Quality Gate é um conjunto de scripts que você instala dentro do seu repositório. Ele cria um workflow no GitHub Actions e um comando, o <code>qg</code>, que roda as mesmas checagens na sua máquina antes do push. Não precisa de servidor, conta paga nem IA.</p>
+    <div class="facts">
+      <span class="fact"><i></i>Projetos Node ou Python (uv)</span>
+      <span class="fact"><i></i>Windows, Linux e macOS</span>
+      <span class="fact"><i></i>Sem IA obrigatória</span>
+      <span class="fact"><i></i>Nada é commitado por você</span>
+    </div>
+  </div>
+
+  <h2>Instalar em 4 passos</h2>
+  <p class="prose">Precisa de <b>git</b>, <b>Node 22 ou mais novo</b> e, para os comandos que olham o PR no GitHub, do <b>GitHub CLI</b> (<code>gh auth login</code>).</p>
+
+  <div class="tabs" role="tablist" aria-label="Sistema">
+    <button role="tab" aria-selected="true" data-os="unix">Linux / macOS</button>
+    <button role="tab" aria-selected="false" data-os="win">Windows (PowerShell)</button>
+  </div>
+
+  <div class="steps">
+    <div class="step"><div>
+      <h3>Baixe o gate uma vez</h3>
+      <p>Ele fica numa pasta sua, fora dos projetos. Serve de fonte para instalar e atualizar.</p>
+      <div class="code" data-os="unix"><pre><span class="p">$</span> git clone https://github.com/devAndreotti/quality-gate ~/tooling/quality-gate</pre></div>
+      <div class="code" data-os="win" hidden><pre><span class="p">&gt;</span> git clone https://github.com/devAndreotti/quality-gate $HOME\tooling\quality-gate</pre></div>
+    </div></div>
+
+    <div class="step"><div>
+      <h3>Crie o atalho <code>qg</code></h3>
+      <p>Assim o comando funciona de qualquer pasta. Dentro de um projeto com o gate instalado, ele usa a cópia do projeto.</p>
+      <div class="code" data-os="unix"><pre><span class="c"># no ~/.bashrc ou ~/.zshrc</span>
+alias qg="node ~/tooling/quality-gate/scripts/qg.cjs"</pre></div>
+      <div class="code" data-os="win" hidden><pre><span class="c"># no seu $PROFILE</span>
+function qg { node "$HOME\tooling\quality-gate\scripts\qg.cjs" @args }</pre></div>
+    </div></div>
+
+    <div class="step"><div>
+      <h3>Instale no seu projeto</h3>
+      <p>Entre na raiz do repositório e rode o <code>init</code>. Comece pelo <code>--dry-run</code> para ver o que vai ser criado. <b>company</b> (padrão) instala o gate e os extras locais; <b>personal</b> traz também CodeQL, Semgrep, Scorecard, a skill de IA em <code>.codex/</code> e, com <code>--sonar</code>, o SonarCloud.</p>
+      <div class="code"><pre><span class="p">$</span> cd meu-projeto
+<span class="p">$</span> qg init --dry-run              <span class="c"># só mostra o plano</span>
+<span class="p">$</span> qg init --branches main        <span class="c"># modo company</span>
+<span class="p">$</span> qg init --mode personal --skip-github   <span class="c"># ou o modo personal</span></pre></div>
+      <p>Na dúvida, comece pelo company. A seção <a href="#modos">Qual modo escolher</a> compara os dois.</p>
+    </div></div>
+
+    <div class="step"><div>
+      <h3>Confira e faça o commit</h3>
+      <p>O <code>init</code> nunca commita. Revise o que ele criou, rode o <code>doctor</code> e suba num PR como qualquer outra mudança.</p>
+      <div class="code"><pre><span class="p">$</span> qg doctor
+<span class="p">$</span> git status
+<span class="p">$</span> git add -A &amp;&amp; git commit -m "ci: instala o quality gate"</pre></div>
+    </div></div>
+  </div>
+
+  <div class="two">
+    <figure class="shot"><img src="images/qg-help.png" alt="Saída do qg help: comandos agrupados em Validar, Painéis e Manutenção" loading="lazy"><figcaption><code>qg help</code>: os comandos agrupados, com a tecla de cada um no menu.</figcaption></figure>
+    <figure class="shot"><img src="images/qg-doctor.png" alt="Saída do qg doctor: checagens da instalação com marcas de ok" loading="lazy"><figcaption><code>qg doctor</code>: confere se a instalação está completa.</figcaption></figure>
+  </div>
+
+  <div class="tbl"><table>
+    <thead><tr><th>O init cria</th><th>Para quê</th></tr></thead>
+    <tbody>
+      <tr><td><code>scripts/</code></td><td>Os scripts do gate (só o núcleo; os experimentais vêm com <code>--with-experimental</code>).</td></tr>
+      <tr><td><code>.quality-gate/policy.json</code></td><td>As regras do projeto: quais checks bloqueiam, cobertura mínima do diff, branches.</td></tr>
+      <tr><td><code>scripts/baseline.json</code></td><td>A foto atual da cobertura. Daqui para frente ela só pode subir.</td></tr>
+      <tr><td><code>.github/workflows/quality-gate.yml</code></td><td>O mesmo gate rodando em cada PR no GitHub Actions.</td></tr>
+      <tr><td><code>"qg"</code> no <code>package.json</code></td><td>Permite <code>npm run qg -- pr</code> para quem não criou o atalho.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- modos -->
+<section id="modos">
+  <span class="eyebrow">Instalação</span>
+  <h2>Qual modo escolher</h2>
+  <p class="lead">Existem só dois modos: <b>company</b> e <b>personal</b>. Os dois instalam o mesmo gate e os Quality Extras. O personal acrescenta workflows de segurança, a skill de IA e a configuração do GitHub. Passe o mouse (ou toque) em <b>não</b> na tabela para ver por que o item fica fora do company. Sem <code>--mode</code>, o init usa o company.</p>
+
+  <div class="modecards">
+    <div class="mcard">
+      <header><code>--mode company</code><span class="tag opt">PADRÃO</span></header>
+      <h3>O gate e os extras locais</h3>
+      <p>Para repositórios de empresa ou de cliente. Instala o gate e os Quality Extras, que rodam em qualquer repositório sem licença nem conta. Não altera configurações no GitHub nem arquivos que são do projeto.</p>
+      <div class="code"><pre><span class="p">$</span> qg init --branches main</pre></div>
+    </div>
+    <div class="mcard hot">
+      <header><code>--mode personal</code><span class="tag yes">COMPLETO</span></header>
+      <h3>O gate e todo o kit</h3>
+      <p>Para os seus repositórios. Traz CodeQL, Semgrep, Scorecard, revisão de dependências, a skill <code>babysit-pr</code> e, com token do GitHub, a proteção da branch.</p>
+      <div class="code"><pre><span class="p">$</span> qg init --mode personal --sonar</pre></div>
+    </div>
+  </div>
+
+  <div class="tbl"><table class="cmp">
+    <thead><tr><th>O que é instalado</th><th>company</th><th>personal</th></tr></thead>
+    <tbody>
+      <tr><td><code>scripts/</code> (núcleo) e <code>.quality-gate/policy.json</code></td><td class="y">sim</td><td class="y">sim</td></tr>
+      <tr><td>Workflow do gate (<code>quality-gate.yml</code>): lint, testes, ratchet, segredos</td><td class="y">sim</td><td class="y">sim</td></tr>
+      <tr><td>Script <code>"qg"</code> no <code>package.json</code> e baseline de cobertura</td><td class="y">sim</td><td class="y">sim</td></tr>
+      <tr><td>CodeQL, Semgrep, OpenSSF Scorecard, secret scan e Dependency Review</td><td class="n"><button type="button" class="why" data-why="Eles publicam no code scanning e no dependency graph do GitHub. Em repositório privado isso exige o GitHub Advanced Security, pago por organização. Sem ele, os jobs falham." aria-label="Por que não: Eles publicam no code scanning e no dependency graph do GitHub. Em repositório privado isso exige o GitHub Advanced Security, pago por organização. Sem ele, os jobs falham.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="y">sim</td></tr>
+      <tr><td>Quality Extras: lint e duplicação no código novo, dependências novas e mutação incremental (Stryker, se o projeto tiver). Só em projetos Node</td><td class="y">sim</td><td class="y">sim</td></tr>
+      <tr><td>AI review, Flaky detect e Release Provenance</td><td class="n"><button type="button" class="why" data-why="O AI review precisa de uma chave de provedor de IA e envia trechos do código para fora. O Release Provenance pede permissão de attestations (id-token), e o Flaky detect roda a suíte várias vezes, gastando minutos do Actions. Empresas costumam restringir as três coisas." aria-label="Por que não: O AI review precisa de uma chave de provedor de IA e envia trechos do código para fora. O Release Provenance pede permissão de attestations (id-token), e o Flaky detect roda a suíte várias vezes, gastando minutos do Actions. Empresas costumam restringir as três coisas.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="y">sim</td></tr>
+      <tr><td>Skill <code>babysit-pr</code> em <code>.codex/skills/</code> (pule com <code>--skip-codex</code>)</td><td class="n"><button type="button" class="why" data-why="É um arquivo de agente de IA dentro do repositório. Em empresa, ferramentas de IA costumam ter regra própria. Se for permitido, copie a pasta à mão." aria-label="Por que não: É um arquivo de agente de IA dentro do repositório. Em empresa, ferramentas de IA costumam ter regra própria. Se for permitido, copie a pasta à mão.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="y">sim</td></tr>
+      <tr><td><code>VERSION</code>, <code>CHANGELOG.md</code>, <code>dependabot.yml</code>, e <code>copilot-instructions.md</code>, só se ainda não existirem</td><td class="n"><button type="button" class="why" data-why="São arquivos do próprio projeto. O company não cria nem altera nada que pertença ao projeto, só os arquivos do gate." aria-label="Por que não: São arquivos do próprio projeto. O company não cria nem altera nada que pertença ao projeto, só os arquivos do gate.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="y">sim</td></tr>
+      <tr><td>SonarCloud (<code>sonar-project.properties</code> e job no workflow)</td><td class="n"><button type="button" class="why" data-why="Precisa de conta no SonarCloud e de um token salvo como secret do repositório." aria-label="Por que não: Precisa de conta no SonarCloud e de um token salvo como secret do repositório.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="o">com <code>--sonar</code></td></tr>
+      <tr><td>Ruleset de PR e proteção da branch no GitHub</td><td class="n"><button type="button" class="why" data-why="Muda configurações do repositório no GitHub e exige token de administrador. Em empresa, isso é decisão do dono do repositório." aria-label="Por que não: Muda configurações do repositório no GitHub e exige token de administrador. Em empresa, isso é decisão do dono do repositório.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="o">com token (<code>--skip-github</code> pula)</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Opções que valem nos dois modos</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Opção</th><th>Efeito</th></tr></thead>
+    <tbody>
+      <tr><td><code>--with-experimental</code></td><td>Copia também os scripts experimentais: avaliação de prompts e skills (<code>ai-evals-gate</code>, <code>eval-sample</code>) e regras de fronteira entre módulos (<code>ast-graph</code>, <code>boundary-gate</code>).</td></tr>
+      <tr><td><code>--branches dev,main</code></td><td>Branches do workflow. A primeira é a base dos PRs.</td></tr>
+      <tr><td><code>--runs-on self-hosted</code></td><td>Roda o workflow num runner próprio em vez do GitHub.</td></tr>
+      <tr><td><code>--secret-ignore pasta/</code></td><td>Pastas que o scan de segredos ignora.</td></tr>
+      <tr><td><code>--dry-run</code></td><td>Só mostra o plano, sem gravar nada.</td></tr>
+      <tr><td><code>--force</code></td><td>Sobrescreve um arquivo seu que tenha o mesmo nome de um do gate.</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="trouble">
+    <div class="tr"><b>Dá para trocar depois?</b><p>Sim. Rode <code>qg init --mode &lt;outro&gt;</code>. O modo fica gravado em <code>policy.install.mode</code> e é reaproveitado nas próximas atualizações. Passar de personal para company não apaga o que o personal criou: remova à mão o que não quiser.</p></div>
+    <div class="tr"><b>Por que o company não traz o resto?</b><p>Nada do personal é serviço pago nem pede conta, exceto o SonarCloud (conta e token) e o AI review (chave de um provedor de IA). O problema é outro: CodeQL, Semgrep, Scorecard, secret scan e Dependency Review publicam no code scanning e no dependency graph do GitHub, que em repositório privado exigem o GitHub Advanced Security, pago por organização. Sem ele, esses jobs falham. Além disso, empresas costumam limitar quais actions de terceiros podem rodar e pagam os minutos do Actions. Por isso o company instala só o que roda em qualquer repositório, sem licença nem aprovação: o gate e os Quality Extras.</p></div>
+    <div class="tr"><b>Posso usar o personal num repo de empresa?</b><p>Pode, se o repositório for público ou a organização tiver o Advanced Security. Os comandos locais (<code>qg newcode</code>, <code>qg newdup</code>, <code>qg secrets</code>) funcionam nos dois modos, porque os scripts são os mesmos.</p></div>
+  </div>
+</section>
+
+<!-- 2 -->
+<section id="depois">
+  <span class="eyebrow">Primeiro dia</span>
+  <h2>Instalei. E agora?</h2>
+  <p class="lead">As dúvidas mais comuns de quem acabou de instalar, com a resposta curta.</p>
+  <div class="faq">
+    <div class="qa"><span class="tag no">NÃO</span><h3>Tenho que usar IA?</h3><p>Não. Todas as checagens são determinísticas: rodam igual sempre, sem modelo nenhum. A IA é opcional e entra só se você quiser que ela <b>corrija</b> o que o gate apontou (seção 5).</p></div>
+    <div class="qa"><span class="tag opt">AUTOMÁTICO</span><h3>O que muda no meu trabalho?</h3><p>Quase nada. Você programa normal. No push, o hook roda <code>qg pr</code>; no PR, o GitHub Actions roda o mesmo gate. Se algo reprovar, o terminal ou o PR mostram o quê.</p></div>
+    <div class="qa"><span class="tag yes">3 COMANDOS</span><h3>Tenho um PR pronto. O que eu rodo?</h3><p><code>qg pr</code> valida tudo localmente, <code>qg diff</code> mostra a cobertura das linhas novas e <code>qg newcode</code> mostra problemas de lint só no que você mudou. Com o PR aberto, <code>qg babysit</code> diz o próximo passo.</p></div>
+    <div class="qa"><span class="tag opt">SÓ OBSERVA</span><h3>Se eu deixar rodando, ele faz o quê?</h3><p><code>qg dashboard</code> fica aberto no terminal mostrando cobertura, CI e o PR, e atualiza com <kbd>r</kbd>. Ele <b>não corrige nada</b> sozinho. Quem corrige e faz push em loop é você ou um agente de IA.</p></div>
+    <div class="qa"><span class="tag opt">SE QUISER</span><h3>Preciso mandar o resultado para a IA?</h3><p>Só se quiser que ela resolva. O gate grava tudo em arquivos JSON e SARIF, e a seção 5 tem prompts prontos para Claude Code, Codex, Copilot ou qualquer outra IA.</p></div>
+    <div class="qa"><span class="tag no">NÃO</span><h3>Vai quebrar meu CI no primeiro dia?</h3><p>Não por cobertura: o baseline é a foto de hoje, então o gate só reprova se piorar. Checks novos como <code>newcode</code> nascem em modo <b>advisory</b> (avisam, não bloqueiam) até você mudar a policy.</p></div>
+  </div>
+</section>
+
+<!-- 3 -->
+<section id="fluxos">
+  <span class="eyebrow">Na prática</span>
+  <h2>Fluxos do dia a dia</h2>
+  <p class="lead">Escolha a situação. Cada uma mostra a ordem dos comandos e quem faz cada passo.</p>
+  <div class="flows">
+
+    <details class="flow" open>
+      <summary><span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--ember-2)"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span><span><b>Antes do push</b><small>Garantir que o CI vai passar antes de subir.</small></span></summary>
+      <div class="track">
+        <div class="node"><span class="who">você</span><div class="code"><pre><span class="p">$</span> qg fix          <span class="c"># formata e corrige o que der</span></pre></div></div>
+        <div class="node"><span class="who">você</span><div class="code"><pre><span class="p">$</span> qg pr           <span class="c"># lint, testes, build, ratchet e segredos</span></pre></div><p>Se sair 1, a última linha diz o que reprovou. Corrija e rode de novo.</p></div>
+        <div class="node"><span class="who">você</span><div class="code"><pre><span class="p">$</span> qg diff         <span class="c"># cobertura das linhas novas</span></pre></div></div>
+        <div class="node end"><span class="who">hook</span><p><code>git push</code>: o hook pre-push roda o gate de novo e só deixa subir se passar.</p></div>
+      </div>
+    </details>
+
+    <details class="flow">
+      <summary><span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--info)"><rect x="4" y="6" width="16" height="12" rx="3"/><path d="M9 11h.01M15 11h.01M10 15h4"/></svg></span><span><b>Uma IA abriu o PR</b><small>Deixar o agente cuidar até ficar verde.</small></span></summary>
+      <div class="track">
+        <div class="node"><span class="who">você</span><div class="code"><pre><span class="p">$</span> qg babysit 42   <span class="c"># diagnóstico: CI, revisões, bloqueios</span></pre></div></div>
+        <div class="node"><span class="who">você → agente</span><p>Peça ao agente: "cuida do PR #42". Com a skill <code>babysit-pr</code> ele lê o diagnóstico, corrige, roda <code>qg pr</code>, faz push e repete até o CI ficar verde.</p></div>
+        <div class="node end"><span class="who">você</span><p>Revise e faça o merge. A skill nunca faz merge sozinha.</p></div>
+      </div>
+    </details>
+
+    <details class="flow">
+      <summary><span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--ok)"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M17 11l2 2 4-4"/></svg></span><span><b>PR de colega com revisão pendente</b><small>Saber o que falta para aprovar.</small></span></summary>
+      <div class="track">
+        <div class="node"><span class="who">você</span><div class="code"><pre><span class="p">$</span> gh pr checkout 42
+<span class="p">$</span> qg snapshot     <span class="c"># CI, revisões e bloqueios desta branch</span></pre></div></div>
+        <div class="node end"><span class="who">você</span><div class="code"><pre><span class="p">$</span> qg dashboard    <span class="c"># acompanha ao vivo; r atualiza, q sai</span></pre></div></div>
+      </div>
+    </details>
+
+    <details class="flow">
+      <summary><span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--warn)"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><span><b>O scan acusou um segredo</b><small>Real ou falso positivo (fixture de teste)?</small></span></summary>
+      <div class="track">
+        <div class="node"><span class="who">se é real</span><p>Remova o valor, troque a chave no provedor e use variável de ambiente. Uma chave que chegou a um commit é considerada vazada.</p></div>
+        <div class="node"><span class="who">se é fixture, uma linha</span><div class="code"><pre>const fake = "AKIA..."  <span class="c">// qg:allow fixture de teste</span></pre></div></div>
+        <div class="node end"><span class="who">se são vários antigos</span><div class="code"><pre><span class="p">$</span> qg secrets --update-baseline   <span class="c"># aceita os atuais; só o novo reprova</span></pre></div><p>O baseline guarda só uma impressão digital, nunca o segredo.</p></div>
+      </div>
+    </details>
+
+    <details class="flow">
+      <summary><span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--ember)"><path d="M3 7l6 6 4-4 8 8"/><path d="M15 17h6v-6"/></svg></span><span><b>A cobertura caiu</b><small>O ratchet reprovou.</small></span></summary>
+      <div class="track">
+        <div class="node"><span class="who">você</span><div class="code"><pre><span class="p">$</span> qg coverage     <span class="c"># qual arquivo e quanto caiu</span></pre></div></div>
+        <div class="node"><span class="who">você</span><p>Escreva testes para as linhas novas (<code>qg diff</code> lista quais faltam) até voltar ao número anterior.</p></div>
+        <div class="node end"><span class="who">só se for intencional</span><div class="code"><pre><span class="p">$</span> qg coverage update   <span class="c"># aceita os números atuais como novo baseline</span></pre></div><p>Fica registrado no diff do PR, para o revisor ver.</p></div>
+      </div>
+    </details>
+
+    <details class="flow">
+      <summary><span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:#c084fc"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span><span><b>Vários repositórios</b><small>Ver tudo de uma vez.</small></span></summary>
+      <div class="track">
+        <div class="node"><span class="who">uma vez</span><p>Liste os repos em <code>~/.config/quality-gate/fleet-github.json</code>.</p></div>
+        <div class="node end"><span class="who">sempre que quiser</span><div class="code"><pre><span class="p">$</span> qg fleet        <span class="c"># tabela + página HTML</span>
+<span class="p">$</span> qg fleet open   <span class="c"># reabre o HTML sem consultar o GitHub</span></pre></div><p>Um run parado na fila há mais de 1 hora aparece como <b>⏸ parado</b>, com a dica "runner offline?".</p></div>
+      </div>
+      <div style="padding:0 20px 20px"><figure class="shot"><img src="images/qg-fleet.png" alt="Tabela da frota com repositórios, situação, cobertura, scorecard e workflows" loading="lazy"><figcaption><code>qg fleet</code> com repositórios públicos de exemplo.</figcaption></figure></div>
+    </details>
+
+  </div>
+</section>
+
+<!-- 4 -->
+<section id="comandos">
+  <span class="eyebrow">Referência</span>
+  <h2>Os 17 comandos</h2>
+  <p class="lead">Rode <code>qg</code> sozinho para abrir o menu e escolher pela tecla, ou chame direto: <code>qg &lt;comando&gt; [argumentos]</code>. <code>qg help &lt;comando&gt;</code> mostra os detalhes no terminal.</p>
+  <div class="exits">
+    <div class="exit"><b style="color:var(--ok)">0</b>passou</div>
+    <div class="exit"><b style="color:var(--ember)">1</b>o gate reprovou</div>
+    <div class="exit"><b style="color:var(--warn)">2</b>uso errado ou gate não instalado</div>
+  </div>
+  <div class="toolbar">
+    <label class="search" for="q"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--dim)" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Buscar: cobertura, segredo, hook, json…" autocomplete="off"></label>
+    <div class="chips" role="group" aria-label="Grupo">
+      <button type="button" data-g="all" aria-pressed="true">Todos</button>
+      <button type="button" data-g="v" aria-pressed="false">Validar</button>
+      <button type="button" data-g="p" aria-pressed="false">Painéis</button>
+      <button type="button" data-g="m" aria-pressed="false">Manutenção</button>
+    </div>
+  </div>
+  <div class="cmds" id="cmds"></div>
+  <div class="two">
+    <figure class="shot"><img src="images/qg-coverage.png" alt="Saída do qg coverage e qg diff com cobertura por arquivo" loading="lazy"><figcaption><code>qg coverage</code> e <code>qg diff</code>.</figcaption></figure>
+    <figure class="shot"><img src="images/qg-help-secrets.png" alt="Saída do qg help secrets com descrição e exemplos" loading="lazy"><figcaption><code>qg help secrets</code>: o mesmo detalhe desta página, no terminal.</figcaption></figure>
+  </div>
+</section>
+
+<!-- 5 -->
+<section id="ia">
+  <span class="eyebrow">Opcional</span>
+  <h2>Passando o contexto para a IA</h2>
+  <p class="lead">O gate descobre o problema; a IA pode resolver. Ela não precisa adivinhar nada: tudo que o gate viu fica em arquivos que qualquer agente consegue ler.</p>
+
+  <h3>O que o gate deixa pronto</h3>
+  <div class="files">
+    <div class="file"><code>.quality-gate/reports/local-validation.json</code><span>Resultado do último <code>qg pr</code>: cada etapa, se passou e a saída.</span></div>
+    <div class="file"><code>.quality-gate/reports/pr-snapshot.json</code><span>Estado do PR (<code>qg snapshot</code>): checks, revisões, comentários e bloqueios.</span></div>
+    <div class="file"><code>qg babysit --json</code><span>Diagnóstico do PR com o próximo passo sugerido, em JSON.</span></div>
+    <div class="file"><code>qg newcode --json</code><span>Achados de lint só nas linhas novas, com arquivo e linha.</span></div>
+    <div class="file"><code>.quality-gate/reports/*.sarif</code><span>Segredos e regressões do ratchet no formato que o GitHub mostra no PR (code scanning).</span></div>
+    <div class="file"><code>qg doctor --json</code> · <code>qg status --json</code><span>Instalação e estado do repositório no GitHub.</span></div>
+  </div>
+
+  <h3>Três jeitos de usar</h3>
+  <div class="modes">
+    <div class="mode"><span class="tag yes">LOOP COMPLETO</span><h3>Agente com a skill</h3><p>No Claude Code ou no Codex, a skill <code>babysit-pr</code> roda o gate, corrige, faz push e espera o CI, em loop, até ficar verde. Você só faz o merge.</p></div>
+    <div class="mode"><span class="tag opt">UMA RODADA</span><h3>Qualquer IA, com prompt</h3><p>Cole um dos prompts abaixo. A IA roda os comandos, lê os relatórios e corrige. Funciona em qualquer chat ou agente que execute comandos.</p></div>
+    <div class="mode"><span class="tag no">SEM AGENTE</span><h3>Direto no PR</h3><p>Os SARIF aparecem como alertas de code scanning no próprio PR. O Copilot e os revisores enxergam ali, sem você copiar nada.</p></div>
+  </div>
+
+  <h3>Prompts prontos</h3>
+  <div class="tabs" role="tablist" aria-label="Ferramenta" id="aitabs">
+    <button role="tab" aria-selected="true" data-ai="claude">Claude Code</button>
+    <button role="tab" aria-selected="false" data-ai="codex">Codex</button>
+    <button role="tab" aria-selected="false" data-ai="copilot">GitHub Copilot</button>
+    <button role="tab" aria-selected="false" data-ai="any">Qualquer IA</button>
+  </div>
+
+  <div data-ai-panel="claude" class="steps" style="counter-reset:st">
+    <div class="step"><div><h3>Instale a skill no projeto (uma vez)</h3><p>O modo personal já instala a skill em <code>.codex/skills/babysit-pr/</code>. Para o Claude Code, copie para <code>.claude/skills/</code>:</p>
+      <div class="code"><pre><span class="p">$</span> mkdir -p .claude/skills &amp;&amp; cp -r ~/tooling/quality-gate/.codex/skills/babysit-pr .claude/skills/</pre></div></div></div>
+    <div class="step"><div><h3>Peça</h3>
+      <div class="code"><pre>Cuida do PR #42 com a skill babysit-pr. Antes de cada push rode
+qg pr e qg diff. Não faça merge: me avise quando estiver verde.</pre></div></div></div>
+  </div>
+
+  <div data-ai-panel="codex" class="steps" style="counter-reset:st" hidden>
+    <div class="step"><div><h3>A skill já vem no modo personal</h3><p><code>qg init --mode personal</code> grava <code>.codex/skills/babysit-pr/</code>, que o Codex lê sozinho. No modo company, copie a pasta do checkout do gate.</p></div></div>
+    <div class="step"><div><h3>Peça</h3>
+      <div class="code"><pre>Use a skill babysit-pr no PR #42. Rode qg babysit 42 --json para o
+diagnóstico, corrija o que reprovar, valide com qg pr e qg diff antes
+de cada push e repita até o CI ficar verde. Não faça merge.</pre></div></div></div>
+  </div>
+
+  <div data-ai-panel="copilot" class="steps" style="counter-reset:st" hidden>
+    <div class="step"><div><h3>Ensine o gate ao Copilot (uma vez)</h3><p>Acrescente em <code>.github/copilot-instructions.md</code>:</p>
+      <div class="code"><pre>## Quality Gate
+- Antes de propor um commit, rode `qg pr` (ou `npm run qg -- pr`).
+- Cobertura das linhas novas: `qg diff`. Lint só no código novo: `qg newcode`.
+- Relatórios em `.quality-gate/reports/` (JSON e SARIF): leia antes de corrigir.
+- Nunca rode `qg coverage update` nem `qg secrets --update-baseline` sem pedir.</pre></div></div></div>
+    <div class="step"><div><h3>Peça no Copilot Chat (modo agente)</h3>
+      <div class="code"><pre>Rode qg pr e leia .quality-gate/reports/local-validation.json.
+Corrija as etapas que falharam e rode qg pr de novo até sair 0.</pre></div></div></div>
+  </div>
+
+  <div data-ai-panel="any" class="steps" style="counter-reset:st" hidden>
+    <div class="step"><div><h3>Prompt genérico</h3><p>Para qualquer IA que execute comandos no terminal. Se ela não executa, rode você os comandos e cole a saída junto.</p>
+      <div class="code"><pre>Este repositório usa o Quality Gate (comando qg). Faça assim:
+1. Rode `qg pr`. Se sair 0, pare e me avise.
+2. Leia .quality-gate/reports/local-validation.json e veja quais etapas falharam.
+3. Para cobertura, rode `qg diff` e escreva testes para as linhas listadas.
+4. Para lint no código novo, rode `qg newcode --json` e corrija os achados.
+5. Rode `qg pr` de novo e repita até sair 0.
+Regras: não rode `qg coverage update` nem `qg secrets --update-baseline`,
+não desligue checks na .quality-gate/policy.json e não faça merge.</pre></div></div></div>
+  </div>
+
+  <h3>Para qualquer agente saber usar o gate</h3>
+  <p class="prose">Cole no <code>AGENTS.md</code> (ou <code>CLAUDE.md</code>) do projeto. Agentes leem esse arquivo antes de começar.</p>
+  <div class="code"><pre>## Quality Gate
+Este projeto usa o Quality Gate. Comando: `qg` (ou `node scripts/qg.cjs`).
+- Validar antes de push: `qg pr`. Saída 0 = ok, 1 = reprovou, 2 = uso/ambiente.
+- Cobertura só sobe (ratchet). Linhas novas precisam de teste: `qg diff`.
+- Estado do PR: `qg babysit --json`. Relatórios: `.quality-gate/reports/`.
+- Proibido sem pedido explícito: `qg coverage update`, `qg secrets --update-baseline`,
+  mudar `.quality-gate/policy.json`, `git push --no-verify`, merge.</pre></div>
+</section>
+
+<!-- 6 -->
+<section id="config">
+  <span class="eyebrow">Ajustes</span>
+  <h2>Configuração</h2>
+  <p class="lead">As regras ficam em <code>.quality-gate/policy.json</code>, versionado junto com o código. Mudar uma regra é um PR como outro qualquer.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Chave</th><th>O que controla</th></tr></thead>
+    <tbody>
+      <tr><td><code>ci.requiredChecks</code></td><td>Jobs que precisam estar verdes para o PR passar.</td></tr>
+      <tr><td><code>ci.advisoryChecks</code></td><td>Jobs que só informam (por exemplo, SonarCloud).</td></tr>
+      <tr><td><code>ci.coverageRatchet</code></td><td>Liga o ratchet: cobertura nunca pode cair.</td></tr>
+      <tr><td><code>ci.maxFileLines</code></td><td>Tamanho máximo de um arquivo (padrão 300 linhas).</td></tr>
+      <tr><td><code>ci.diffCoverage</code></td><td><code>minPercentage</code> das linhas novas cobertas (padrão 90) e se bloqueia.</td></tr>
+      <tr><td><code>ci.newCodeFindings</code></td><td><code>advisory</code> (avisa) ou <code>block</code> (reprova) para <code>qg newcode</code> e <code>qg newdup</code>.</td></tr>
+      <tr><td><code>ci.prSize</code></td><td>Limite de linhas alteradas num PR.</td></tr>
+      <tr><td><code>secretScan.entropy</code></td><td><code>false</code> desliga os avisos de alta entropia e base64.</td></tr>
+      <tr><td><code>install</code></td><td>Opções do último <code>qg init</code> (modo, branches, runner). Rodar o init de novo reaproveita.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Variáveis de ambiente</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Variável</th><th>Efeito</th></tr></thead>
+    <tbody>
+      <tr><td><code>QG_USE_CHECKOUT=1</code></td><td>Roda o checkout do gate em vez da cópia instalada no projeto.</td></tr>
+      <tr><td><code>QG_QUEUE_ALERT_MIN</code></td><td>Minutos na fila até um run virar <b>parado</b> (padrão 60).</td></tr>
+      <tr><td><code>QG_SCORECARD=0</code></td><td>Não consulta o OpenSSF Scorecard na frota.</td></tr>
+      <tr><td><code>QG_WIDTH</code></td><td>Força a largura das molduras no terminal.</td></tr>
+      <tr><td><code>NO_COLOR</code> / <code>FORCE_COLOR</code></td><td>Desliga ou força as cores.</td></tr>
+      <tr><td><code>QG_NERD=1</code></td><td>Usa ícones Nerd Font.</td></tr>
+      <tr><td><code>QG_GH</code></td><td>Caminho de outro binário do <code>gh</code>.</td></tr>
+      <tr><td><code>GITHUB_TOKEN</code> / <code>GH_TOKEN</code></td><td>Usado pelo modo personal para configurar a proteção da branch.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 7 -->
+<section id="problemas">
+  <span class="eyebrow">Quando algo dá errado</span>
+  <h2>Problemas comuns</h2>
+  <div class="trouble">
+    <div class="tr"><b>"cópia desatualizada"</b><p>O projeto tem uma versão antiga do gate. Rode <code>qg init</code> de novo dentro dele (atualiza só os arquivos do gate) ou use <code>QG_USE_CHECKOUT=1</code> para rodar a versão do checkout.</p></div>
+    <div class="tr"><b>"gate não instalado" (saída 2)</b><p>Você está fora de um projeto com o gate. Entre na raiz do repositório ou rode <code>qg init</code>.</p></div>
+    <div class="tr"><b>yarn ou pnpm quebrado</b><p>O Node 25 em diante não traz mais o corepack. <code>qg doctor</code> mostra ▲ em "Gerenciador de pacotes" com a correção: <code>npm i -g corepack</code> e <code>corepack enable</code>.</p></div>
+    <div class="tr"><b>O hook não roda</b><p><code>qg hook status</code> mostra onde ele está, respeitando <code>core.hooksPath</code>. Com husky, o gate não grava nada e mostra a linha para pôr em <code>.husky/pre-push</code>.</p></div>
+    <div class="tr"><b>CI parado na fila</b><p>Um runner self-hosted caiu. <code>qg fleet</code> marca o repo como <b>⏸ parado</b> e sugere <code>gh api repos/&lt;dono&gt;/&lt;repo&gt;/actions/runners</code>.</p></div>
+    <div class="tr"><b>Não tenho o <code>gh</code></b><p>Os comandos locais funcionam sem ele. <code>babysit</code>, <code>snapshot</code>, <code>status</code>, <code>dashboard</code> e <code>fleet</code> precisam do GitHub CLI logado.</p></div>
+  </div>
+  <footer>
+    <div class="author">
+      <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="fg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f97316"/><stop offset="1" stop-color="#dc2626"/></linearGradient></defs><path d="M12 2.5 4 5.5v6c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10v-6z" fill="url(#fg)"/><path d="m8.3 12.2 2.5 2.5 5-5.2" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>Quality Gate</b><span>Criado por <a href="https://github.com/devAndreotti">Ricardo A. Gonçalves</a> (devAndreotti)</span></div>
+    </div>
+    <ul class="flinks">
+      <li><a href="https://github.com/devAndreotti/quality-gate">Repositório no GitHub</a></li>
+      <li><a href="https://github.com/devAndreotti/quality-gate/blob/main/LICENSE">Licença MIT</a></li>
+      <li><a href="https://github.com/devAndreotti/quality-gate/issues">Reportar um problema</a></li>
+    </ul>
+    <p class="fnote">Textos dos comandos tirados do <code>qg help</code>.</p>
+  </footer>
+</section>
+
+</main>
+</div>
+
+<script>
+const CMDS=[
+ {n:'pr',k:'p',g:'v',t:'Validação do PR',d:'Roda a validação completa que o CI vai rodar: instala dependências, lint, testes, build, ratchet e segredos.',w:'Antes de cada push, ou quando o CI reprovou e você quer reproduzir.',r:'Grava .quality-gate/reports/local-validation.json (com --staged não grava).',x:['qg pr','qg pr --staged   # só arquivos em stage, rápido']},
+ {n:'coverage',k:'c',g:'v',t:'Ratchet',d:'Compara a cobertura e o tamanho dos arquivos com scripts/baseline.json. Reprova se algo piorou.',w:'Quando o ratchet reprovou e você quer ver qual arquivo caiu.',r:'Lê coverage/ (rode os testes com cobertura antes). --sarif grava as regressões.',x:['qg coverage','qg coverage update   # aceita os números atuais','qg coverage check --sarif .quality-gate/reports/ratchet.sarif'],s:true},
+ {n:'diff',k:'d',g:'v',t:'Cobertura do diff',d:'Cobertura só das linhas que você mudou, contra a branch base. Mostra as linhas sem teste.',w:'Para saber exatamente onde escrever teste num PR.',r:'Lê coverage/lcov.info e o git diff.',x:['qg diff','qg diff --base origin/main']},
+ {n:'newcode',k:'l',g:'v',t:'Código novo',d:'Achados do ESLint só nas linhas que o PR adicionou. Código antigo nunca conta.',w:'Para limpar o PR sem ter que arrumar o projeto inteiro.',r:'Lê o git diff e roda o ESLint do projeto. Modo em ci.newCodeFindings.',x:['qg newcode','qg newcode --base origin/main --json','qg newcode --strict   # bloqueia mesmo em advisory'],j:true},
+ {n:'newdup',k:'u',g:'v',t:'Duplicação nova',d:'Blocos copiados e colados (jscpd) que envolvem linhas novas do PR.',w:'Quando o PR repete código que já existe.',r:'Roda o jscpd do projeto; sem jscpd, pula com aviso.',x:['qg newdup','qg newdup --strict']},
+ {n:'secrets',k:'s',g:'v',t:'Segredos',d:'Procura chaves, tokens e senhas. Reprova só em achado novo; os aceitos ficam no baseline (só a impressão digital). Alta entropia e base64 saem como aviso.',w:'Antes de subir, e sempre que o CI acusar segredo.',r:'Lê o repo, o diff ou o histórico. qg:allow no fim da linha ignora aquela linha.',x:['qg secrets --all','qg secrets --diff','qg secrets --update-baseline','qg secrets --all --sarif .quality-gate/reports/secrets.sarif'],s:true},
+ {n:'commits',k:'m',g:'v',t:'Commits',d:'Confere se as mensagens seguem Conventional Commits (feat:, fix:, docs: …) e o tamanho do título.',w:'Antes de abrir o PR, se o projeto exige o padrão.',r:'Lê o git log.',x:['qg commits']},
+ {n:'dashboard',k:'v',g:'p',t:'Painel ao vivo',d:'Painel no terminal com ratchet, CI da branch base e o PR atual. Teclas: r atualiza, h abre o HTML, q sai.',w:'Para deixar aberto num canto enquanto trabalha. Só observa.',r:'Lê coverage/, o snapshot do PR e o GitHub.',x:['qg dashboard']},
+ {n:'html',k:'h',g:'p',t:'Painel HTML',d:'A mesma visão do painel, gerada em HTML e aberta no navegador.',w:'Para mostrar a alguém ou ver com mais espaço.',r:'Grava .quality-gate/reports/dashboard.html (ignorado pelo git).',x:['qg html']},
+ {n:'snapshot',k:'n',g:'p',t:'Snapshot do PR',d:'Fotografa o estado do PR desta branch: checks, revisões e o que está bloqueando.',w:'Para saber o que falta para o merge, ou para dar contexto a uma IA.',r:'Grava .quality-gate/reports/pr-snapshot.json.',x:['qg snapshot','qg snapshot --pr 5']},
+ {n:'babysit',k:'b',g:'p',t:'Babysit do PR',d:'Um ciclo de diagnóstico: CI, revisões, bloqueios e o próximo passo sugerido. O loop contínuo (corrigir, push, esperar) é do agente, com a skill babysit-pr.',w:'Num PR aberto, para saber o que fazer agora.',r:'Lê o PR no GitHub. Sem número, usa o PR da branch atual.',x:['qg babysit','qg babysit 7','qg babysit --json'],j:true},
+ {n:'status',k:'e',g:'p',t:'Status no GitHub',d:'Cobertura, alertas de code scanning e Dependabot do repositório no GitHub.',w:'Para uma visão geral do repo, além do PR.',r:'Lê o GitHub.',x:['qg status','qg status --json'],j:true},
+ {n:'doctor',k:'o',g:'m',t:'Doctor',d:'Confere se a instalação está completa: scripts, policy, workflow, hook e gerenciador de pacotes.',w:'Logo depois de instalar, e quando algo estranho acontecer.',r:'Lê scripts/, .quality-gate/ e o workflow.',x:['qg doctor','qg doctor --json'],j:true},
+ {n:'fleet',k:'f',g:'m',t:'Frota',d:'Estado de vários repositórios: situação, cobertura, nota do OpenSSF Scorecard e runs parados na fila.',w:'Se você cuida de mais de um projeto.',r:'Lê ~/.config/quality-gate/fleet-github.json; grava o HTML em ~/.local/share/quality-gate/.',x:['qg fleet','qg fleet open']},
+ {n:'fix',k:'x',g:'m',t:'Corrigir',d:'Roda os linters e formatters do projeto em modo de correção.',w:'Antes do qg pr, para resolver o que é automático.',r:'Altera arquivos do projeto.',x:['qg fix']},
+ {n:'hook',k:'k',g:'m',t:'Hooks git',d:'Instala, remove ou mostra os hooks pre-push e pre-commit. Respeita core.hooksPath, worktrees e husky.',w:'Para ligar a checagem automática no push.',r:'Grava onde o git lê os hooks.',x:['qg hook status','qg hook install','qg hook install --hook pre-commit','qg hook uninstall']},
+ {n:'init',k:'i',g:'m',t:'Instalar e atualizar',d:'Instala ou atualiza o gate num projeto. company (padrão) traz o gate e os Quality Extras; personal acrescenta workflows de segurança, a skill de IA e, com --sonar, o SonarCloud. Nunca commita.',w:'Na primeira vez e para atualizar o gate num projeto.',r:'Grava scripts/, .quality-gate/, o workflow e o script "qg" do package.json.',x:['qg init --dry-run','qg init --branches dev,main','qg init --mode personal --sonar --skip-github','qg init --with-experimental']}
+];
+const GN={v:'Validar',p:'Painéis',m:'Manutenção'};
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hl=l=>{const i=l.indexOf('#');const a=i<0?l:l.slice(0,i),b=i<0?'':l.slice(i);return '<span class="p">$</span> '+esc(a)+(b?'<span class="c">'+esc(b)+'</span>':'')};
+let G='all';
+function render(){
+  const q=document.getElementById('q').value.trim().toLowerCase();
+  const list=CMDS.filter(c=>(G==='all'||c.g===G)&&(!q||[c.n,c.t,c.d,c.w,c.r,c.x.join(' ')].join(' ').toLowerCase().includes(q)));
+  const box=document.getElementById('cmds');
+  box.innerHTML=list.length?list.map(c=>`<article class="cmd" id="cmd-${c.n}">
+    <header><code>qg ${c.n}</code><span class="key" title="tecla no menu">${c.k}</span><span class="grp ${c.g}">${GN[c.g]}</span></header>
+    <div class="title">${esc(c.t)}</div><p>${esc(c.d)}</p>
+    <dl><dt>Quando</dt><dd>${esc(c.w)}</dd><dt>Arquivos</dt><dd>${esc(c.r)}</dd>${c.j?'<dt>Para IA</dt><dd>aceita --json</dd>':''}${c.s?'<dt>Para IA</dt><dd>aceita --sarif</dd>':''}</dl>
+    <div class="code"><pre>${c.x.map(hl).join('\n')}</pre></div></article>`).join(''):`<div class="empty">Nenhum comando com “${esc(q)}”. Tente <code>qg help</code> no terminal.</div>`;
+  addCopy(box);
+}
+function addCopy(root){
+  root.querySelectorAll('.code').forEach(el=>{
+    if(el.querySelector('.bar'))return;
+    const bar=document.createElement('div');bar.className='bar';bar.innerHTML='<i></i><i></i><i></i><span>terminal</span>';
+    const b=document.createElement('button');b.type='button';b.className='copy';b.textContent='Copiar';bar.appendChild(b);
+    b.addEventListener('click',()=>{
+      const txt=el.querySelector('pre').innerText.split('\n').map(l=>l.replace(/^[$>] /,'')).join('\n');
+      const done=()=>{b.textContent='Copiado';setTimeout(()=>b.textContent='Copiar',1400)};
+      const fallback=()=>{const r=document.createRange();r.selectNodeContents(el.querySelector('pre'));const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selecionado'};
+      try{navigator.clipboard.writeText(txt).then(done,fallback)}catch(e){fallback()}
+    });
+    el.insertBefore(bar,el.firstChild);
+  });
+}
+document.getElementById('q').addEventListener('input',render);
+document.querySelectorAll('[data-g]').forEach(b=>b.addEventListener('click',()=>{G=b.dataset.g;document.querySelectorAll('[data-g]').forEach(x=>x.setAttribute('aria-pressed',x===b));render()}));
+document.querySelectorAll('[data-os]').forEach(b=>{if(b.tagName!=='BUTTON')return;b.addEventListener('click',()=>{
+  document.querySelectorAll('button[data-os]').forEach(x=>x.setAttribute('aria-selected',x===b));
+  document.querySelectorAll('div.code[data-os]').forEach(d=>d.hidden=d.dataset.os!==b.dataset.os)})});
+document.querySelectorAll('[data-ai]').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('[data-ai]').forEach(x=>x.setAttribute('aria-selected',x===b));
+  document.querySelectorAll('[data-ai-panel]').forEach(p=>p.hidden=p.dataset.aiPanel!==b.dataset.ai)}));
+document.querySelectorAll('[data-t]').forEach(b=>b.addEventListener('click',()=>{
+  const t=b.dataset.t;if(t==='system')document.documentElement.removeAttribute('data-theme');else document.documentElement.setAttribute('data-theme',t);
+  document.querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  try{localStorage.setItem('qg-guia-tema',t)}catch(e){}
+}));
+try{const t=localStorage.getItem('qg-guia-tema');if(t)document.querySelector(`[data-t="${t}"]`)?.click()}catch(e){}
+const links=[...document.querySelectorAll('.rail li a')];
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)links.forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+e.target.id))}),{rootMargin:'-30% 0px -60% 0px'});
+document.querySelectorAll('main>section').forEach(s=>io.observe(s));
+const tip=document.createElement('div');tip.id='tip';tip.setAttribute('role','tooltip');tip.hidden=true;document.body.appendChild(tip);
+function showTip(el){tip.textContent=el.dataset.why;tip.hidden=false;const r=el.getBoundingClientRect(),t=tip.getBoundingClientRect();
+  let x=Math.min(Math.max(8,r.left+r.width/2-t.width/2),innerWidth-t.width-8),y=r.top-t.height-8;if(y<8)y=r.bottom+8;tip.style.left=x+'px';tip.style.top=y+'px'}
+document.querySelectorAll('.why').forEach(el=>{
+  el.addEventListener('mouseenter',()=>showTip(el));el.addEventListener('focus',()=>showTip(el));
+  el.addEventListener('click',()=>showTip(el));
+  el.addEventListener('mouseleave',()=>{if(document.activeElement!==el)tip.hidden=true});el.addEventListener('blur',()=>tip.hidden=true)});
+addEventListener('scroll',()=>{tip.hidden=true},{passive:true});
+render();addCopy(document);
+</script>
+
+</body>
+</html>

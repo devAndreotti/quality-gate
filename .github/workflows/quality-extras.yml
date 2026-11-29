@@ -201,6 +201,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/dashboard-publish.cjs --out "$RUNNER_TEMP/dashboard/index.html"
 
+      - name: Incluir o guia do qg no site
+        run: |
+          cp docs/guia.html "$RUNNER_TEMP/dashboard/guia.html"
+          cp -r docs/images "$RUNNER_TEMP/dashboard/images"
+
       - name: Publicar artefato
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
