@@ -10,19 +10,18 @@
 </p>
 
 <p align="center">
-  <img alt="JavaScript" src="https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=111827">
+  <img alt="JavaScript" src="https://img.shields.io/badge/JavaScript-f7df1e?style=flat-square&logo=javascript&logoColor=111827">
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white">
-  <img alt="Python" src="https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white">
-  <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white">
-  <img alt="GitHub Actions" src="https://img.shields.io/badge/GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white">
-  <img alt="SonarCloud" src="https://img.shields.io/badge/SonarCloud-F3705A?style=flat-square&logo=sonarcloud&logoColor=white">
-  <img alt="React (Ink)" src="https://img.shields.io/badge/React%20%28Ink%29-61DAFB?style=flat-square&logo=react&logoColor=111827">
-  <img alt="PowerShell" src="https://img.shields.io/badge/PowerShell-5391FE?style=flat-square&logo=powershell&logoColor=white">
+  <img alt="GitHub Actions" src="https://img.shields.io/badge/GitHub%20Actions-2088ff?style=flat-square&logo=githubactions&logoColor=white">
+  <img alt="Python (uv)" src="https://img.shields.io/badge/Python%20(uv)-3776ab?style=flat-square&logo=python&logoColor=white">
+  <img alt="React (Ink)" src="https://img.shields.io/badge/React%20(Ink)-61dafb?style=flat-square&logo=react&logoColor=111827">
+  <img alt="PowerShell" src="https://img.shields.io/badge/PowerShell-5391fe?style=flat-square&logo=powershell&logoColor=white">
+  <img alt="SonarCloud (optional)" src="https://img.shields.io/badge/SonarCloud-optional-f3705a?style=flat-square&logo=sonarcloud&logoColor=white">
 </p>
 
 <p align="left">
-  <strong>A deterministic quality gate: a coverage ratchet that only moves up, multi-stack checks and an autonomous PR babysitter.</strong><br />
-  Drop-in CI/CD scripts that block silent coverage regressions, audit licenses, catch leaked secrets and check containers, with no paid cloud service.
+  <strong>A deterministic quality gate with a single CLI: <code>qg</code>.</strong><br />
+  A coverage ratchet that only moves up, diff coverage, secret scanning with a baseline, findings on new code only, a PR panel and a fleet view, all as Node scripts installed in the project itself.
 </p>
 
 ![Quality Gate banner](./Banner.png)
@@ -33,27 +32,34 @@
 
 ## Overview
 
-**Quality Gate** is a set of scripts and GitHub Actions workflows that governs a repository. It runs on local CPU and on native GitHub Actions, so the code never leaves your infrastructure and the cost stays at zero. AI is optional and only ever adds advisory signals.
+**Quality Gate** is a set of Node scripts and GitHub Actions workflows that a project receives with `qg init`. Once installed, everything goes through one command, `qg`, which behaves the same in the terminal, in the git hook and in CI.
 
-It works on four fronts:
+What it does:
 
-1. **Local validation in one command (`local-validate.cjs`)**: runs linters, unit tests, secret detection and commit-message checks before anything reaches Git.
-2. **Coverage ratchet (`quality-gate.js`)**: records statements, branches, functions and lines in `scripts/baseline.json` and fails any change that lowers them. It also tracks lint errors and file size.
-3. **Pull request readiness (`pr-snapshot.cjs`, `babysit-loop.cjs`)**: reads the state of required checks, merge policy and review threads, then reports one of a fixed set of states (`ready`, `wait_ci`, `fix_required_check`, and so on).
-4. **Specialized gates**: Docker image checks, architecture boundaries, diff coverage, license audit, AI evals and a cross-file AST check, described below.
+1. **Checks before the push**: `qg pr` runs install, lint, tests, build, ratchet and secrets in one pass; `qg pr --staged` checks only what is staged.
+2. **Keeps quality from dropping**: the ratchet (`qg coverage`) compares coverage and file size with `scripts/baseline.json`, and `qg diff` requires coverage on the lines the PR changed.
+3. **Looks only at what is new**: secrets fail only on a new leak (fingerprint baseline), and lint and duplication are enforced only on added lines (`qg newcode`, `qg newdup`).
+4. **Follows the PR and the fleet**: `qg snapshot` and `qg babysit` tell whether the PR is ready and what to do next; `qg fleet` shows many repositories at once, with the OpenSSF Scorecard score.
 
-The focus is on fast, reproducible feedback for human developers and AI coding agents (Codex, Claude Code, local agents), so that code merged into the main branch is never worse than what was there before.
+No paid service: it runs on local CPU and on GitHub Actions. AI is optional and only produces advisory signals.
 
 ---
 
 ## Demo
 
+The CLI in the terminal (real output, captured from this repository; the CLI text is in Portuguese):
+
 <p align="center">
-  <img src="./demo.gif" alt="Quality Gate CLI demo" width="92%" />
+  <img src="./docs/images/qg-help.png" alt="qg help: commands grouped as Validate, Panels and Maintenance" width="80%" />
 </p>
 
 <p align="center">
-  <img src="./photo.png" alt="Quality Gate TUI and live dashboard" width="92%" />
+  <img src="./docs/images/qg-coverage.png" alt="qg coverage and qg diff: coverage ratchet and diff coverage passing" width="49%" />
+  <img src="./docs/images/qg-doctor.png" alt="qg doctor: 13 install checks ok" width="49%" />
+</p>
+
+<p align="center">
+  <img src="./docs/images/qg-fleet.png" alt="qg fleet: state, coverage, scorecard and workflows of several repositories" width="80%" />
 </p>
 
 ---
@@ -62,23 +68,19 @@ The focus is on fast, reproducible feedback for human developers and AI coding a
 
 ```mermaid
 flowchart LR
-    A["Code and local tests"] --> B["local-validate<br/>(lint, secrets, tests)"]
-    B --> C["Coverage ratchet<br/>(upward only)"]
-    C --> D["GitHub Actions<br/>(parallel jobs)"]
-    D --> E["PR snapshot<br/>(state and blockers)"]
-    E --> F["Babysitter loop<br/>(fix, push, wait)"]
-    F --> G["Merge-ready<br/>(baseline updated)"]
+    A["qg init<br/>(install in the project)"] --> B["qg pr / hook<br/>(before the push)"]
+    B --> C["GitHub Actions<br/>(quality-gate.yml)"]
+    C --> D["PR comment<br/>(snapshot and SARIF)"]
+    D --> E["qg babysit<br/>(next step)"]
+    E -->|"fix and push"| B
+    E --> F["Ready to merge<br/>(baseline moves up)"]
 
-    classDef dark fill:#450a0a,color:#fff,stroke:#7f1d1d
-    classDef red fill:#b91c1c,color:#fff,stroke:#7f1d1d
-    classDef hot fill:#dc2626,color:#fff,stroke:#b91c1c
-    classDef orange fill:#f97316,color:#111827,stroke:#ea580c
-    classDef amber fill:#f59e0b,color:#111827,stroke:#d97706
-    class A dark
-    class B,C red
-    class D hot
-    class E,F orange
-    class G amber
+    style A fill:#450a0a,color:#fff,stroke:#7f1d1d
+    style B fill:#7f1d1d,color:#fff,stroke:#b91c1c
+    style C fill:#b91c1c,color:#fff,stroke:#dc2626
+    style D fill:#dc2626,color:#fff,stroke:#ea580c
+    style E fill:#f97316,color:#111827,stroke:#ea580c
+    style F fill:#f59e0b,color:#111827,stroke:#d97706
     linkStyle default stroke:#7f1d1d,stroke-width:2px
 ```
 
@@ -86,269 +88,298 @@ flowchart LR
 
 ## Who is it for
 
-- Teams that want one CI/CD policy across Node.js and Python (uv) repositories
-- Open source maintainers who need contributors to never lower existing coverage
-- Developers who want a fast, deterministic check before opening a pull request
-- Operators of AI coding agents who need an objective gate before generated code is merged
+- Developers who want a fast, reproducible check in the terminal before opening a PR.
+- Teams with Node and Python (uv) repositories who want the same CI policy everywhere.
+- Maintainers who do not accept a PR that lowers existing coverage.
+- People working with AI coding agents (Codex, Claude Code) who need an objective gate before merge.
 
 ---
 
 ## Stack
 
-- **Node.js** for the validation engine, coverage math and automation scripts (no runtime dependencies in the core scripts)
-- **Python / uv** support for projects using `pytest`, `pytest-cov`, `ruff` and `pip-audit`
-- **React 19 + Ink 7** for the optional terminal UI, bundled into single `.mjs` files
-- **GitHub Actions** for the CI pipeline, with parallel jobs per pull request
-- **Docker** inspection of Dockerfiles and Compose files, with an optional Docker Image Doctor backend
-- **PowerShell / Bash** aliases for local productivity
+- **Node.js** for every gate script, with no runtime dependencies (standard library only).
+- **GitHub Actions** for CI: `quality-gate.yml` (Security audit, Lint, Tests & ratchet, Docker image gate and the PR report; SonarCloud only with `--sonar`) and advisory workflows (`quality-extras.yml`, CodeQL, Semgrep, Scorecard, secret scan).
+- **gh (GitHub CLI)** to read PRs, CI and the fleet.
+- **React 19 + Ink** for the rich terminal menu and panel, bundled into single `.mjs` files with esbuild (the target project never needs `npm install`).
+- **Python / uv** supported as a target stack (`pytest`, `pytest-cov`, `ruff`, `pip-audit`).
+- **PowerShell** only in `scripts/QualityGate.ps1`, which forwards to the `qg` CLI.
 
 ---
 
 ## Prerequisites
 
-*   [x] **Node.js >= 20** (Node.js 22 LTS is recommended for the rich terminal UI)
-*   [x] **Git** installed and configured
-*   [x] **GitHub CLI (`gh`)** authenticated, for PR and workflow operations
-*   [x] **Python 3 + uv**: only for Python/uv projects
-*   [x] **Docker**: optional, only for the Docker gate's full mode (a static fallback works without it)
+*   [x] **Node.js 20+** - 22 LTS for the rich menu and panel (Ink); below that the CLI uses plain text
+*   [x] **Git** - the target project must be the root of a git repository
+*   [x] **GitHub CLI (`gh`), authenticated** - for `snapshot`, `babysit`, `status`, `dashboard` and `fleet`
+*   [x] **A Node or Python/uv project** - `package.json` at the root, or `pyproject.toml` at the root or in `pipeline/`
 
 ---
 
 ## Configuration
 
-### Quick start
+### 1. Install in a project
 
-Copy the scripts and workflow into your repository, then run the setup from the repository root:
-
-```bash
-cp -r path/to/quality-gate/.github          your-project/
-cp -r path/to/quality-gate/scripts          your-project/
-cp    path/to/quality-gate/sonar-project.properties your-project/
-
-cd your-project
-node scripts/doctor.cjs --dry-run
-node scripts/setup.js --repo=<owner>/<repo> --skip-sonar
-```
-
-Then capture the baseline for your stack (Node example):
+Clone this repository once and run init **from inside the target project**, calling the checkout:
 
 ```bash
-npm run test:coverage:ci
-node scripts/quality-gate.js init
-git add scripts/baseline.json
-git commit -m "chore: set quality gate baseline"
+cd ~/projects/my-app
+node ~/tooling/quality-gate/scripts/qg.cjs init --branches dev,main
+git status            # no mode commits: review and commit
+npm run qg -- doctor  # or: yarn qg doctor / node scripts/qg.cjs doctor
 ```
-
-From now on the ratchet is active. Run `node scripts/local-validate.cjs --profile pr` before each push.
-
-`setup.js` writes the managed files (`LICENSE`, `.github/FUNDING.yml`, `.github/dependabot.yml`), configures branch protection and the PR ruleset through the GitHub API, and validates the result. Use `--dry-run` to preview every step first. Pass `--sonar-org` and `--sonar-token` only if you use SonarCloud.
-
-### Installation
-
-Run it from the gate checkout, inside the project (Node or python-uv, root of a git repo):
 
 | Mode | Command | What it installs |
-|------|---------|------------------|
-| company (default) | `qg init` | `scripts/`, `.quality-gate/`, the gate workflow and the `qg` script in package.json. No Sonar, no extra workflows, no FUNDING/dependabot/.codex, no GitHub calls |
-| personal | `qg init --mode personal` | the same, plus `.github/` (CodeQL, Semgrep, Scorecard, secret scan, extras), `.codex/`, `VERSION` and `CHANGELOG.md` when missing, and `setup.js` (PR ruleset and branch protection) when a GitHub token is available |
+|---|---|---|
+| company (default) | `qg init` | `scripts/`, `.quality-gate/`, the gate workflow and the `qg` script in `package.json`. No Sonar, no extra workflows, no FUNDING/dependabot/`.codex`, no GitHub calls |
+| personal | `qg init --mode personal` | The same, plus `.github/` (CodeQL, Semgrep, Scorecard, secret scan, extras), `.codex/` (babysit-pr skill), `VERSION` and `CHANGELOG.md` when missing, and `setup.js` (PR ruleset and branch protection) when a GitHub token is available |
 
-Options: `--sonar [--sonar-org ORG]` (personal only: `sonar-project.properties` and the SonarCloud job),
-`--skip-github`, `--skip-codex`, `--repo owner/repo`, `--with-experimental`, `--runs-on`,
-`--branches`, `--secret-ignore`, `--skip-baseline`, `--force`, `--dry-run`, `--json`.
+`qg init` options (from [`scripts/init.cjs`](./scripts/init.cjs)):
 
-- No mode commits: review with `git status` and commit.
+| Option | Effect |
+|---|---|
+| `--mode company\|personal` | Install mode (default `company`) |
+| `--branches dev,main` | Workflow branches; the first one is the PR base (used by `qg diff` and the panel) |
+| `--runs-on self-hosted,label` | Runner of the generated workflow |
+| `--secret-ignore .agents/` | Folders the secret scan ignores |
+| `--with-experimental` | Includes the experimental scripts from the catalog |
+| `--skip-baseline` | Does not capture the baseline (by default, without `scripts/baseline.json`, init tries to build it from `coverage/`) |
+| `--force` | Overwrites a project file that has the same name as a gate file |
+| `--dry-run`, `--json` | Show the plan only / JSON output |
+| `--sonar`, `--sonar-org ORG` | Personal only: `sonar-project.properties` and the SonarCloud job |
+| `--repo owner/repo`, `--skip-github`, `--skip-codex` | Personal only: `setup.js` target, skip the remote step, skip `.codex/` |
+
 - Running it again updates only the gate's files and reuses the options saved in `policy.install`.
-  A project file with the same name as a gate file is overwritten only with `--force`.
-- Without a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`) the remote step is skipped with a warning.
-- `QualityGate.ps1 -Init` still works and calls `qg init --mode personal` (`-Company` → `--mode company`).
-  `-Fix` and `-Hook` call `qg fix` and `qg hook`.
+- The package manager comes from the lockfile (npm, pnpm, Yarn 1 or Yarn 2+), and the Node version from `.nvmrc`.
+- Without a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`), the remote step of personal mode is skipped with a warning.
+- The old `qg-init` PowerShell flow is gone: `QualityGate.ps1 -Init` now calls `qg init --mode personal` (`-Company` → `--mode company`), and `-Fix` / `-Hook` call `qg fix` / `qg hook`.
 
-#### Core vs experimental
+### 2. Core and experimental
 
-The catalog lives in `scripts/lib/catalog.cjs`. init copies only the core; `--with-experimental`
-(or `policy.install.experimental: true`) adds the rest. An experimental script already installed is not
-deleted: init stops updating it and warns.
+The catalog lives in [`scripts/lib/catalog.cjs`](./scripts/lib/catalog.cjs). init copies only the core; `--with-experimental` (or `policy.install.experimental: true`) adds the rest. An experimental script that is already installed is not deleted: init stops updating it and warns.
 
 | Script | Kind | Purpose |
-|--------|------|---------|
-| `qg.cjs`, `init.cjs`, `doctor.cjs`, `configure-project.cjs`, `bootstrap-repo.cjs`, `setup.js` | core | CLI, install, diagnosis and GitHub |
-| `quality-gate.js`, `diff-coverage-gate.cjs`, `test-coverage-ci.cjs`, `check-syntax.cjs` | core | ratchet, diff coverage, syntax |
-| `local-validate.cjs`, `secret-scan.cjs`, `commit-lint.cjs`, `git-hooks.cjs`, `hook.cjs` | core | local validation, secrets, commits, hooks |
-| `pr-comment.js`, `pr-size.cjs`, `pr-snapshot.cjs`, `babysit-loop.cjs`, `ci-diagnose.cjs` | core | PR and CI |
-| `pr-ai-review.cjs`, `pr-inline-suggest.cjs`, `new-code-findings.cjs`, `new-code-duplication.cjs`, `lockfile-new-deps.cjs`, `flaky-detect.cjs` | core | extra workflows |
-| `dashboard.cjs`, `dashboard-tui.mjs`, `dashboard-publish.cjs`, `menu-tui.mjs`, `build-tui.mjs`, `qg-status.cjs` | core | dashboards |
-| `fleet-github.cjs`, `fleet.cjs`, `dependabot-consolidate.cjs`, `docker-gate.cjs`, `metrics-snapshot.cjs`, `license-audit.cjs`, `install-scripts-audit.cjs` | core | fleet, Docker, audits |
-| `ai-evals-gate.cjs`, `eval-sample.cjs` | experimental | prompt/skill gate with a dataset (`.quality-gate/evals/`) |
-| `ast-graph.cjs`, `boundary-gate.cjs` | experimental | import graph and boundary rules (`lib/ast-parser.cjs`, `lib/boundary-rules.cjs`) |
-
-#### Commands
-
-`qg fix` (linters and formatters in fix mode) and `qg hook install|uninstall|status`
-(`status` shows where git looks for hooks, honoring `core.hooksPath`). The hook goes where git reads it
-(`git rev-parse --git-path hooks`), so `core.hooksPath` and linked worktrees work. If `core.hooksPath`
-points to husky (`.husky/_`), the installer writes nothing and tells you the line to add to `.husky/pre-push`.
-
-### Policy: `.quality-gate/policy.json`
-
-The policy is the contract between the repository and the gates. Every key is optional; missing keys take safe defaults. The main sections:
-
-| Key | What it controls |
-|---|---|
-| `project.surfaces` | Stacks in the repository (`node` or `python-uv`), with their root folder and whether each is required |
-| `ci.requiredChecks` | Job names that must be green for the PR to be ready |
-| `ci.advisoryChecks` | Job names that are reported but never block (for example, SonarCloud) |
-| `ci.coverageRatchet` | Turns the coverage ratchet on or off |
-| `ci.maxFileLines` | Maximum lines per source file, checked by the ratchet |
-| `ci.diffCoverage` | `enabled`, `minPercentage` (coverage required on new lines) and `blockOnFailure` |
-| `ci.architectureBoundary` | `enabled`, `blockOnFailure` and `rules` for the boundary gate |
-| `ci.aiEvals` | `enabled`, `minScore` and `blockOnFailure` for the AI evals gate |
-| `localValidation` | Extra untracked files to allow and the pytest temporary-folder pattern |
-
-A minimal example for a Node repository that enables diff coverage and a layer boundary:
-
-```json
-{
-  "schemaVersion": 1,
-  "project": {
-    "surfaces": [{ "type": "node", "root": ".", "required": true }]
-  },
-  "ci": {
-    "requiredChecks": ["Security audit", "Lint", "Tests & ratchet", "Docker image gate"],
-    "advisoryChecks": ["SonarCloud"],
-    "coverageRatchet": true,
-    "maxFileLines": 300,
-    "diffCoverage": { "enabled": true, "minPercentage": 90, "blockOnFailure": true },
-    "architectureBoundary": {
-      "enabled": true,
-      "blockOnFailure": true,
-      "rules": [{ "from": "src/domain/**", "disallow": ["src/infra/**"] }]
-    }
-  }
-}
-```
-
-`doctor.cjs` warns about undeclared surfaces and fails when a required surface has no workflow job.
-
-### Optional AI providers
-
-AI is never required. The gates run without it, and the AI evals gate reports `skipped` (not `failed`) when no provider or model is available. Configure the providers only through environment variables:
-
-| Variable | Purpose | Example |
 |---|---|---|
-| `QG_9ROUTER_URL` | Base URL of a 9Router gateway (OpenAI-compatible) | `<your-gateway-url>` |
-| `QG_OLLAMA_URL` | Base URL of an Ollama server. Defaults to Ollama's standard local address when unset | `<your-ollama-url>` |
-| `QG_AI_MODEL` | Model name sent to the provider. Takes priority over the local file | `<your-model-name>` |
-| `QG_AI_API_KEY` | Optional key, only if your gateway requires one | `<your-api-key>` |
+| `qg.cjs`, `init.cjs`, `doctor.cjs`, `configure-project.cjs`, `bootstrap-repo.cjs`, `setup.js` | core | CLI, install, diagnosis and GitHub |
+| `quality-gate.js`, `diff-coverage-gate.cjs`, `test-coverage-ci.cjs`, `check-syntax.cjs` | core | Ratchet, diff coverage, syntax |
+| `local-validate.cjs`, `secret-scan.cjs`, `commit-lint.cjs`, `git-hooks.cjs`, `hook.cjs` | core | Local validation, secrets, commits, hooks |
+| `pr-comment.js`, `pr-size.cjs`, `pr-snapshot.cjs`, `babysit-loop.cjs`, `ci-diagnose.cjs` | core | PR and CI |
+| `new-code-findings.cjs`, `new-code-duplication.cjs`, `lockfile-new-deps.cjs`, `flaky-detect.cjs`, `pr-ai-review.cjs`, `pr-inline-suggest.cjs` | core | Extra (advisory) workflows |
+| `dashboard.cjs`, `dashboard-tui.mjs`, `dashboard-publish.cjs`, `menu-tui.mjs`, `build-tui.mjs`, `qg-status.cjs` | core | Panels |
+| `fleet-github.cjs`, `fleet.cjs`, `dependabot-consolidate.cjs`, `docker-gate.cjs`, `metrics-snapshot.cjs`, `license-audit.cjs`, `install-scripts-audit.cjs` | core | Fleet, Docker, audits |
+| `ai-evals-gate.cjs`, `eval-sample.cjs` | experimental | Prompt and skill gate with a dataset (`.quality-gate/evals/`) |
+| `ast-graph.cjs`, `boundary-gate.cjs` | experimental | Import graph and boundary rules (`lib/ast-parser.cjs`, `lib/boundary-rules.cjs`) |
 
-Set them in your shell or CI secrets, never in the repository. A provider without a URL is left out of the list. Local overrides can also go in `.quality-gate/ai.local.json`, which is gitignored.
+### 3. Environment variables
+
+All optional.
+
+| Variable | Description | Example |
+|---|---|---|
+| `GITHUB_TOKEN` / `GH_TOKEN` | Token for `setup.js` (personal mode) to configure the ruleset and branch protection | `ghp_...` |
+| `QG_USE_CHECKOUT` | `1` forces the gate checkout instead of the project's copy | `1` |
+| `QG_WIDTH` | Forces the frame width (default: follows the terminal) | `100` |
+| `NO_COLOR` / `FORCE_COLOR` | Disable / force colors | `1` |
+| `QG_NERD` | `1` turns on Nerd Font icons | `1` |
+| `QG_SCORECARD` | `0` turns off the OpenSSF Scorecard lookup in the fleet | `0` |
+| `QG_QUEUE_ALERT_MIN` | Minutes in the queue before a run is marked `parado` (stalled; default 60) | `30` |
+| `QG_GH` | Another `gh` binary (`.js`/`.cjs`/`.mjs` runs with the current Node) | `/opt/gh/bin/gh` |
+| `QG_OLLAMA_URL`, `QG_9ROUTER_URL`, `QG_AI_MODEL`, `QG_AI_API_KEY` | Local AI provider for the advisory AI scripts | `<your-url>` |
+
+### 4. Test
+
+```bash
+npm run qg -- doctor   # checks that the install is complete
+npm run qg -- help     # lists the commands
+```
 
 ---
 
 ## Usage
 
-### Daily flow
+### The `qg` CLI
 
-1. Write the change and its tests.
-2. Run the full local check:
-   ```bash
-   node scripts/local-validate.cjs --profile pr
-   ```
-3. If coverage went up, move the baseline up:
-   ```bash
-   node scripts/quality-gate.js update
-   ```
-4. Push and open the pull request:
-   ```bash
-   git push origin your-branch
-   gh pr create --fill
-   ```
-5. Follow CI from the terminal:
-   ```bash
-   node scripts/dashboard.cjs
-   # or the rich TUI on Node 22+
-   node scripts/dashboard-tui.mjs
-   ```
+`qg` with no arguments, in a terminal, opens an interactive menu (↑/↓ or the shortcut letter, `q` quits). With a command, it runs it directly and passes extra arguments along. `qg help <command>` shows what the command reads, what it writes, and examples.
 
-### Commands
+| Group | Command | What it does |
+|---|---|---|
+| Validate | `qg pr [--staged]` | PR validation: install, lint, tests, build, ratchet and secrets. `--staged`: index only (secret-scan, prettier and eslint in parallel) |
+| | `qg coverage [check\|report\|update]` | Ratchet: coverage and file size against `scripts/baseline.json`. `update` accepts the current numbers; `--sarif <file>` writes SARIF |
+| | `qg diff [--base origin/main]` | Coverage of the changed lines only, against the base branch |
+| | `qg newcode [--strict] [--json]` | ESLint only on lines the PR added |
+| | `qg newdup [--strict] [--report <json>]` | jscpd clones that touch added lines |
+| | `qg secrets --all\|--diff\|--history` | Keys, tokens and passwords, with a baseline (see below) |
+| | `qg commits` | Conventional Commits messages |
+| Panels | `qg dashboard` | Live terminal panel: ratchet, base-branch CI and PR (`r` refreshes, `h` opens the HTML, `q` quits) |
+| | `qg html` | Writes `.quality-gate/reports/dashboard.html` and opens it in the browser |
+| | `qg snapshot [--pr N]` | Saves the branch's PR state to `.quality-gate/reports/pr-snapshot.json` |
+| | `qg babysit [N] [--json]` | One PR diagnosis cycle: CI, reviews, blockers and the next step |
+| | `qg status [--json]` | Coverage, code scanning and Dependabot of the repo on GitHub |
+| Maintenance | `qg doctor [--json]` | Checks the gate install in the project |
+| | `qg fleet [open]` | Repository fleet: terminal table and HTML page |
+| | `qg fix` | Linters and formatters in fix mode (changes files) |
+| | `qg hook install\|uninstall\|status [--hook pre-commit]` | pre-push and pre-commit git hooks |
+| | `qg init` | Installs or updates the gate (run from the checkout) |
 
-```bash
-# Interactive menu with every check and repair action
-node scripts/menu-tui.mjs
+Exit codes: `0` ok, `1` the gate failed, `2` wrong usage or gate not installed.
 
-# Consistency audit of workflow, setup, baseline and Sonar
-node scripts/doctor.cjs --dry-run
+**Which copy runs.** Inside a project with the gate installed, the checkout's `qg` forwards to the project's `scripts/qg.cjs` (the same version CI uses) and warns when the two come from different commits. `init` and `fleet` always run from the checkout. `QG_USE_CHECKOUT=1` forces the checkout, to try a gate version before installing it. In a project without the gate, commands that need it exit with `2` and suggest `qg init`.
 
-# Ratchet: verify, update (only upward), or print the report
-node scripts/quality-gate.js check
-node scripts/quality-gate.js update --dry-run
-node scripts/quality-gate.js report
+### Daily flows
 
-# Pull request state and babysitter loop
-node scripts/pr-snapshot.cjs --pr 42 --json --output .quality-gate/reports/pr-snapshot.json
-node scripts/babysit-loop.cjs --pr 42 --once --json
-
-# Dependabot PR consolidation plan (read-only)
-node scripts/dependabot-consolidate.cjs --repo <owner>/<repo> --dry-run --json
-```
-
-### Local validation for other projects
-
-For a repository you do not want to change, point the validator at its scripts folder. Nothing is copied or committed into the target:
+**Before the push**
 
 ```bash
-node path/to/quality-gate/scripts/local-validate.cjs \
-  --project path/to/your-project \
-  --scripts-root path/to/quality-gate/scripts \
-  --profile company --json
+npm run qg -- pr     # full check; report in .quality-gate/reports/local-validation.json
+npm run qg -- diff   # coverage of the new lines against the base
+npm run qg -- coverage update   # if coverage went up, raise the baseline and commit scripts/baseline.json
 ```
 
-The `company` profile also runs an advisory `jscpd` duplication scan that does not block.
+**Git hook**
+
+```bash
+npm run qg -- hook status                      # where git looks for hooks (honors core.hooksPath)
+npm run qg -- hook install                     # pre-push: local-validate --profile=pr
+npm run qg -- hook install --hook pre-commit   # pre-commit: secrets, prettier and eslint on staged files
+```
+
+The hook goes where git reads it (`git rev-parse --git-path hooks`), so `core.hooksPath` and worktrees work. On Windows, Git for Windows runs the hook with its own `sh`. If `core.hooksPath` points to husky (`.husky/_`), the installer writes nothing and prints the line to add to `.husky/pre-push`.
+
+**Fix formatting**
+
+```bash
+npm run qg -- fix   # runs the project's linters and formatters in fix mode; review the diff afterwards
+```
+
+**A PR opened by an AI agent**
+
+```bash
+npm run qg -- snapshot --pr 42   # CI, reviews and blockers of the PR
+npm run qg -- babysit 42         # one cycle: ready, or the next step
+```
+
+The continuous loop (read the failure, fix, push, wait for CI again) belongs to the agent: ask an agent that has the **babysit-pr** skill to "babysit PR #42". Personal mode installs the skill in `.codex/skills/babysit-pr/`; it calls `babysit-loop.cjs --once --json` on each turn and only declares the PR ready when `snapshot.merge.ready` is `true`.
+
+**Install in a new project**
+
+```bash
+cd ~/projects/new-app
+node ~/tooling/quality-gate/scripts/qg.cjs init --dry-run    # see the plan
+node ~/tooling/quality-gate/scripts/qg.cjs init --branches main
+# run the tests with coverage (your project's command) and capture the real baseline:
+npm run qg -- coverage update
+npm run qg -- doctor
+git add -A && git commit -m "chore: install the quality gate"
+```
+
+**Look at the fleet**
+
+```bash
+qg fleet        # queries GitHub, prints the table and writes the HTML page
+qg fleet open   # reopens the HTML without querying GitHub
+```
+
+### Secrets: baseline, `qg:allow` and SARIF
+
+- `qg secrets --update-baseline` accepts the current findings (old fixtures) in `.quality-gate/secrets-baseline.json`. Commit the file: it stores fingerprints only, never the secret. From then on the scan fails only on a new leak; entries that disappeared show up as stale (run `--update-baseline` again to clean them).
+- One-off false positive: a comment at the end of the line, `const k = "..." // qg:allow test fixture`.
+- `--sarif <file>` (in `qg secrets` and in `qg coverage check`) writes SARIF 2.1.0. In CI the file is uploaded to GitHub code scanning; without code scanning enabled the step fails silently (`continue-on-error`).
+- High entropy and base64 tokens are warnings and never fail. To turn them off: `"secretScan": { "entropy": false }` in the policy.
+
+<p align="center">
+  <img src="./docs/images/qg-help-secrets.png" alt="qg help secrets: baseline, qg:allow and SARIF" width="80%" />
+</p>
+
+### New code
+
+`qg newcode` runs ESLint on the changed `.js`/`.cjs`/`.mjs` files and lists only findings on lines the PR added; old findings are counted, not listed. `qg newdup` does the same with jscpd clones (report in `.quality-gate/reports/jscpd/`); without jscpd in the project it skips with a warning. The mode comes from the policy:
+
+```json
+{ "ci": { "newCodeFindings": "advisory" } }
+```
+
+`advisory` (default) lists and exits `0`; `block` exits `1` when there is a new finding. `--strict` forces `block` for one run. In CI, the "Achados no código novo (lint e duplicação)" job in `quality-extras.yml` publishes both results in the PR summary.
+
+### Fleet
+
+`qg fleet` shows the state of many GitHub repositories. Data comes from GitHub through `gh`, never from local folders.
+
+- **Catalog:** `.quality-gate/fleet-github.json` in the project or, when missing, `~/.config/quality-gate/fleet-github.json`. Template in [`scripts/fleet-github.example.json`](./scripts/fleet-github.example.json); repos can be `owner/name`. `--catalog <file>` uses another one.
+- **State:** `ok`, `falha` (failing), `erro` (error), `sem runs` (no runs) or `parado` (⏸, stalled) when a run has been queued for more than `QG_QUEUE_ALERT_MIN` minutes (60 by default): almost always an offline runner. The panel (`qg dashboard`) and the project HTML (`qg html`) show the same warning.
+- **Scorecard:** public [OpenSSF Scorecard](https://scorecard.dev) score; private repos show `—`. `QG_SCORECARD=0` turns the lookup off.
+- **HTML:** `~/.local/share/quality-gate/fleet.html`, with the history in `fleet-history.jsonl` next to it. It lives outside any repository and never ends up in a commit.
+- `--json` prints the report as JSON; `--strict` exits `1` when any repo is failing.
+
+### Policy
+
+[`.quality-gate/policy.json`](./.quality-gate/policy.json) is the contract between the repository and the gate, validated by [`policy.schema.json`](./.quality-gate/policy.schema.json). Every key is optional.
+
+| Key | What it controls |
+|---|---|
+| `project.surfaces` | Repository stacks (`node` or `python-uv`), root folder and whether each one is required |
+| `ci.requiredChecks` / `ci.advisoryChecks` | Jobs that must be green / that only report |
+| `ci.coverageRatchet`, `ci.maxFileLines` | Turns the ratchet on; maximum lines per file |
+| `ci.diffCoverage` | `enabled`, `minPercentage`, `blockOnFailure` for diff coverage |
+| `ci.newCodeFindings` | `advisory` or `block` for `qg newcode` and `qg newdup` |
+| `ci.prSize` | Limit on changed lines in a PR |
+| `ci.architectureBoundary`, `ci.aiEvals` | Experimental gates (boundaries and AI evals) |
+| `secretScan.entropy` | High-entropy warnings in the secret scan |
+| `install` | Options of the last `qg init` (`mode`, `branches`, `runsOn`, `experimental`, `secretScanIgnore`, `sonar`) |
+| `github`, `bootstrap`, `dockerImageDoctor`, `localValidation` | Branch protection, bootstrap files, Docker gate and local validation |
+
+### Advisory extras
+
+None of these blocks a merge; all of them can also be run by hand.
+
+| Script / workflow | What it does |
+|---|---|
+| `lockfile-new-deps.cjs --base origin/main --check-age` | New packages in the lockfile and the age of the published version (`--strict` fails on a version newer than `--max-age-days`) |
+| `flaky-detect.cjs --runs 3` | Runs the suite N times and separates flaky tests from real failures; time-boxed quarantine in `.quality-gate/flaky-quarantine.json` |
+| `pr-ai-review.cjs --base origin/main` | Review with a **local** model (Ollama or your own gateway), on added lines only; dry run by default, `--post --pr N` publishes |
+| `dependabot-consolidate.cjs --repo owner/repo --dry-run` | Plan to merge Dependabot PRs together |
+| `npm run mutation:pilot` | Incremental mutation testing (Stryker) on this repo's pilot |
+| `semgrep.yml` | Custom rules in [`.semgrep/quality-gate.yml`](./.semgrep/quality-gate.yml), results in code scanning |
+
+### PR states
+
+`pr-snapshot.cjs` separates required checks, advisory checks, merge state and review threads; `babysit-loop.cjs` only returns `ready` when `snapshot.merge.ready === true`. If the GitHub API fails, the sticky PR comment stays conservative and asks for manual verification.
+
+| State | Meaning |
+|---|---|
+| `ready` | Required checks green, merge allowed, threads resolved |
+| `ready_with_advisory` | Ready, but an advisory check failed |
+| `wait_ci` | Required check pending or missing |
+| `fix_required_check` | Required check failed |
+| `resolve_review_threads` / `verify_review_threads_manual` | Open review thread / could not be confirmed |
+| `blocked_by_policy` | Branch policy blocks the merge |
 
 ---
 
-## Gates
+## Project structure
 
-| Gate | Command | What it checks | Default behaviour |
-|---|---|---|---|
-| Secret scan | `scripts/secret-scan.cjs` | Credentials and secrets in tracked files or the diff (`--all`, `--diff`) | Blocks local validation |
-| Lint | CI job `Lint` | Node syntax check and ESLint report | Required check |
-| Tests and ratchet | CI job `Tests & ratchet`, `scripts/quality-gate.js` | Coverage per metric, lint errors and file size, all compared with the baseline | Blocks on regression |
-| Diff coverage | `scripts/diff-coverage-gate.cjs --base <ref>` | Coverage of the lines added by the PR | Configurable with `ci.diffCoverage` |
-| License audit | `scripts/license-audit.cjs` | Licenses of dependencies | On demand |
-| Commit lint | `scripts/commit-lint.cjs --file <msg>` | Conventional Commits format | On demand |
-| Docker gate | `scripts/docker-gate.cjs --project .` | Dockerfile and Compose rules, with Docker Image Doctor or a static fallback | Blocks on critical findings, warns on the rest |
-| Boundary gate | `scripts/boundary-gate.cjs` | Forbidden imports between layers, from `ci.architectureBoundary` | Disabled by default |
-| Fleet audit | `scripts/fleet.cjs` | Health of many repositories (policy, baseline, hook, workflow) | Read-only, `--strict` to fail |
-| AI evals | `scripts/ai-evals-gate.cjs --changed-files <files>` | Golden dataset for prompts, skills and agents, scored against a local provider | Skipped without a provider; `ci.aiEvals` sets the minimum score |
-| Inline PR suggestions | `scripts/pr-inline-suggest.cjs --findings <file.json>` | Turns findings into inline review comments on the diff | Dry run by default; `--post` with `--pr` publishes |
-| AST cross-file graph | `scripts/ast-graph.cjs --base <ref>` | JS/TS imports of removed exports and calls that no longer match a signature | Read-only; `--strict` to fail |
-
-Gates that run in CI are wired in `.github/workflows/quality-gate.yml`. The others are standalone scripts you can call from `local-validate`, a hook, or your own pipeline.
-
-### Fleet audit
-
-`scripts/fleet.cjs` reads a catalog of local repositories and reports, for each one, whether it is managed and healthy. It never changes files.
-
-```bash
-mkdir -p .quality-gate
-cp scripts/fleet.example.json .quality-gate/fleet.json
-# edit the paths to point to your repositories
-node scripts/fleet.cjs --json
+```text
+quality-gate/
+├── .github/workflows/        # quality-gate.yml (required) and advisory workflows
+├── .quality-gate/            # policy.json, policy.schema.json, evals and flaky quarantine
+├── .codex/skills/babysit-pr/ # agent skill that follows PRs
+├── .semgrep/                 # custom Semgrep rules and test cases
+├── scripts/
+│   ├── qg.cjs                # the CLI: menu, help and command dispatch
+│   ├── init.cjs              # qg init (company and personal)
+│   ├── lib/                  # catalog, policy, SARIF, console, GitHub, HTML themes
+│   ├── *.cjs / *.js          # one script per gate (ratchet, diff, secrets, fleet...)
+│   ├── *-tui.mjs             # rich menu and panel (bundles of dashboard-src/)
+│   ├── *.test.cjs            # tests with node --test
+│   └── QualityGate.ps1       # PowerShell wrapper that forwards to qg
+├── dashboard-src/            # React/Ink sources of the bundles
+├── docs/                     # overview, architecture, evaluations and screenshots (docs/images)
+├── specs/                    # specs 001 to 005 (spec-kit)
+├── Banner.png
+├── CHANGELOG.md
+├── LICENSE
+└── README.md
 ```
 
-The catalog is a plain array of paths, or an object with a `repos` list. `.quality-gate/fleet.json` is gitignored and should not be committed. Exit codes: `0` normal run, `2` catalog missing or invalid, `1` only with `--strict` and at least one issue.
-
----
-
-## Testing the gate
-
-The gate is exercised on real pull requests in a separate repository, **[quality-gate-lab](https://github.com/devAndreotti/quality-gate-lab)**. That is where changes to the gate are checked end to end: passing and failing PRs, coverage ratchet movements, Docker and AI evals behaviour, before they reach the main repository.
-
-To run the unit tests of this repository (Node 20+, no install needed):
-
-```bash
-node --test scripts/*.test.cjs
-```
+The gate is tested end to end on real PRs in the [quality-gate-lab](https://github.com/devAndreotti/quality-gate-lab) repository. This repo's tests run with `npm test` (Node 20+).
 
 ---
 
@@ -358,13 +389,11 @@ Contributions are welcome.
 
 1. Fork the repository
 2. Create a branch: `git checkout -b feature/your-feature`
-3. Commit with a Conventional Commit message: `git commit -m "feat: your change"`
+3. Commit your changes: `git commit -m "feat: your change"`
 4. Push the branch: `git push origin feature/your-feature`
 5. Open a pull request describing the change
 
-Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `style:`, `refactor:`, `test:`, `chore:`.
-
-Plans for the next AI-related gates live in [`PLAN_QG_AI_GAPS_EVOLUTION.md`](./PLAN_QG_AI_GAPS_EVOLUTION.md) and [`IMPLEMENTATION.md`](./IMPLEMENTATION.md).
+Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `style:`, `refactor:`, `test:`, `chore:`. Before the PR, run `npm test`, `npm run lint` and `node scripts/qg.cjs pr`.
 
 ---
 
