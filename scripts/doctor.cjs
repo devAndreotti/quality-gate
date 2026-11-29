@@ -394,6 +394,7 @@ function packageManagerOf(root) {
   return declared ? declared[1] : detectPackageManager(root).replace('yarn1', 'yarn');
 }
 
+/** @param {Function} [run] */
 function checkPackageManager(root, run = defaultRunPackageManager) {
   const name = 'Gerenciador de pacotes';
   const pm = packageManagerOf(root);

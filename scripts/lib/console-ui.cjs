@@ -68,6 +68,10 @@ function renderSection(title, icon = '◆') {
 }
 
 // Cores ANSI: ligadas em TTY, desligadas com NO_COLOR, forçadas com FORCE_COLOR.
+/**
+ * @param {{ isTTY?: boolean }} [stream]
+ * @param {Record<string, string|undefined>} [env]
+ */
 function colorEnabled(stream = process.stdout, env = process.env) {
   if (env.NO_COLOR) {
     return false;

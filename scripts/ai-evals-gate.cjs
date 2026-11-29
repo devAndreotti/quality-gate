@@ -237,6 +237,7 @@ function result(status, message, exitCode, extra = {}) {
 /**
  * Executa o gate. Retorna { status, message, exitCode, ... } e nunca escreve arquivos.
  */
+/** @returns {Promise<Record<string, any>>} */
 async function runAiEvalsGate({ root = process.cwd(), changedFiles = [], env = process.env } = {}) {
   let config;
   let settings;

@@ -118,6 +118,7 @@ test('SS-1 scans dotfiles such as .env and files in dot-directories, skipping on
 });
 
 // SS-2: diff mode precisa cobrir arquivos staged, untracked e repo sem commit.
+/** @type {import('node:child_process').ExecFileSyncOptions} */
 const GIT_OPTS = { stdio: ['ignore', 'pipe', 'pipe'] };
 function makeRepoWithoutCommit() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-sec-diff-'));

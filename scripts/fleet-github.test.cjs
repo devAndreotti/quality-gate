@@ -523,8 +523,8 @@ test('defaultFetchJson reads JSON, returns null on 404 and gives up after the ti
     res.statusCode = 404;
     res.end('{}');
   });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  const base = `http://127.0.0.1:${server.address().port}`;
+  await new Promise((done) => server.listen(0, '127.0.0.1', () => done(undefined)));
+  const base = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`;
   try {
     assert.deepEqual(await defaultFetchJson(`${base}/ok`), { score: 5 });
     assert.equal(await defaultFetchJson(`${base}/nada`), null);

@@ -29,6 +29,7 @@ function threads(nodes = []) {
 }
 
 function createGhJson(fixture = {}, calls = []) {
+  /** @type {Record<string, any>} */
   const data = {
     pr: pr(),
     checks: [],

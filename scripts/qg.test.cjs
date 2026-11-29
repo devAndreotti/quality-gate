@@ -181,6 +181,7 @@ test('runMenu navigates, runs the chosen command, shows help and quits with the 
 
 test('readKey toggles raw mode around a single keypress', async () => {
   const { EventEmitter } = require('node:events');
+  /** @type {any} */
   const stdin = new EventEmitter();
   const modes = [];
   stdin.setRawMode = (on) => modes.push(on);

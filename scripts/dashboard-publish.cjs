@@ -213,6 +213,7 @@ function openCommand(file, platform = process.platform) {
   return ['xdg-open', [file]];
 }
 
+/** @param {Function} [spawn] */
 function openFile(file, spawn = childProcess.spawn) {
   const [cmd, args] = openCommand(file);
   // Abridor do sistema com o caminho absoluto que o próprio usuário escolheu.

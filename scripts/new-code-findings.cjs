@@ -46,6 +46,10 @@ function parseArgs(argv) {
 
 // Lê ci.newCodeFindings da policy do projeto. Sem policy ou sem a chave: advisory.
 // Valor inválido ou JSON quebrado viram exceção (exit 2): config errada nunca vira "advisory".
+/**
+ * @param {string} root
+ * @param {{ readFile?: Function }} [deps]
+ */
 function readNewCodeMode(root, { readFile = fs.readFileSync } = {}) {
   const policyPath = path.join(root, '.quality-gate', 'policy.json');
   let text;

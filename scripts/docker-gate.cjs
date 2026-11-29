@@ -216,6 +216,7 @@ function writeQualityGateReport(root, result) {
   return reportPath;
 }
 
+/** @returns {Record<string, any>} */
 function runDockerGate(options = {}) {
   const root = options.root || DEFAULT_ROOT;
   const projectRoot = path.resolve(options.projectRoot || process.cwd());

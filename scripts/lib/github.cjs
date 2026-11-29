@@ -37,6 +37,7 @@ function repoFromRemoteUrl(remote) {
   }
 }
 
+/** @param {Function} [execFileSync] */
 function detectRepoFromGit(cwd = process.cwd(), execFileSync = childProcess.execFileSync) {
   try {
     const remote = execFileSync('git', ['remote', 'get-url', 'origin'], {

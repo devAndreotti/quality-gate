@@ -77,6 +77,7 @@ function validateCommitMessage(message) {
 // Lista os commits do range (ex: "origin/main..HEAD") sem merges.
 // Merges sao ignorados: o validador ja os aceita, e o merge sintetico
 // refs/pull/N/merge do GitHub nao deve reprovar o PR.
+/** @param {Function} [exec] */
 function readRangeCommits(range, exec = childProcess.execFileSync) {
   const output = exec('git', ['log', '--no-merges', '--format=%H%x1e%B%x1f', range], {
     encoding: 'utf8',

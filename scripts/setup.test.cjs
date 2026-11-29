@@ -27,20 +27,24 @@ async function ghAPIWithFakeResponse(statusCode, bodyText) {
   const https = require('node:https');
   const { EventEmitter } = require('node:events');
   const original = https.request;
-  https.request = (_opts, onResponse) => {
-    const req = new EventEmitter();
-    req.setTimeout = () => {};
-    req.write = () => {};
-    req.destroy = () => {};
-    req.end = () => {
-      const res = new EventEmitter();
-      res.statusCode = statusCode;
-      onResponse(res);
-      res.emit('data', bodyText);
-      res.emit('end');
-    };
-    return req;
-  };
+  https.request = /** @type {any} */ (
+    (_opts, onResponse) => {
+      /** @type {any} */
+      const req = new EventEmitter();
+      req.setTimeout = () => {};
+      req.write = () => {};
+      req.destroy = () => {};
+      req.end = () => {
+        /** @type {any} */
+        const res = new EventEmitter();
+        res.statusCode = statusCode;
+        onResponse(res);
+        res.emit('data', bodyText);
+        res.emit('end');
+      };
+      return req;
+    }
+  );
   try {
     return await ghAPI('GET', '/repos/devAndreotti/quality-gate', null, { token: 'test-token' });
   } finally {
@@ -55,7 +59,7 @@ test('ghAPI resolves the parsed JSON body on success', async () => {
 });
 
 test('ghAPI rejects with the raw text when the error body is not JSON', async () => {
-  await assert.rejects(ghAPIWithFakeResponse(502, '<html>bad gateway</html>'), (err) => {
+  await assert.rejects(ghAPIWithFakeResponse(502, '<html>bad gateway</html>'), (/** @type {any} */ err) => {
     assert.equal(err.statusCode, 502);
     assert.deepEqual(err.response, { raw: '<html>bad gateway</html>' });
     return true;
@@ -304,10 +308,10 @@ test('runSetup skips branch protection with actionable detail when default branc
     if (method === 'POST' && apiPath === '/repos/owner/repo/rulesets')
       return { body: { id: 1 }, status: 201 };
     if (method === 'PUT' && apiPath === '/repos/owner/repo/branches/main/protection') {
-      const error = new Error('GitHub API 404 /repos/owner/repo/branches/main/protection: Branch not found');
-      error.statusCode = 404;
-      error.apiPath = apiPath;
-      throw error;
+      throw Object.assign(
+        new Error('GitHub API 404 /repos/owner/repo/branches/main/protection: Branch not found'),
+        { statusCode: 404, apiPath },
+      );
     }
     throw new Error(`unexpected API ${method} ${apiPath}`);
   };
@@ -342,10 +346,10 @@ test('runSetup sem token ou com --skip-github faz só o local e pula o remoto se
   const ghApi = async () => {
     throw new Error('não devia chamar a API');
   };
-  for (const [args, env, reason] of [
+  for (const [args, env, reason] of /** @type {Array<[any, any, RegExp]>} */ ([
     [{ repo: 'owner/repo', skipBootstrap: true }, {}, /sem GITHUB_TOKEN/],
     [{ repo: 'owner/repo', skipBootstrap: true, skipGithub: true }, { GITHUB_TOKEN: 't' }, /--skip-github/],
-  ]) {
+  ])) {
     const result = await runSetup({ args, projectRoot: project, env, ghApi });
     const remote = result.steps.filter((step) =>
       ['sonar-secret', 'pr-ruleset', 'branch-protection'].includes(step.name),
