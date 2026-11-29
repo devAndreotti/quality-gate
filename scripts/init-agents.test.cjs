@@ -33,7 +33,12 @@ function yarnProject() {
   return root;
 }
 
-const base = (project, extra = {}) => ({ project, templateRoot: TEMPLATE_ROOT, skipBaseline: true, ...extra });
+const base = (project, extra = {}) => ({
+  project,
+  templateRoot: TEMPLATE_ROOT,
+  skipBaseline: true,
+  ...extra,
+});
 const personal = (project, extra = {}) => base(project, { mode: 'personal', skipGithub: true, ...extra });
 
 test('dependabot: personal gera para o projeto; company só com --dependabot', () => {
@@ -79,4 +84,95 @@ test('dependabot: --no-dependabot desliga, existente nunca é sobrescrito, uv no
   assert.equal(parseArgs(['--dependabot']).dependabot, true);
   assert.equal(parseArgs(['--no-dependabot']).dependabot, false);
   assert.equal(parseArgs([]).dependabot, null);
+});
+
+const SKILL = 'skills/babysit-pr/SKILL.md';
+const COPILOT = '.github/copilot-instructions.md';
+const START = '<!-- quality-gate:start -->';
+
+test('agents: claude e copilot instalam .claude/ e o bloco, sem .codex/', () => {
+  const root = yarnProject();
+  const result = runInit(personal(root, { agents: ['copilot', 'claude'] }));
+  assert.deepEqual(result.install.agents, ['claude', 'copilot']);
+  assert.deepEqual(policy(root).install.agents, ['claude', 'copilot']);
+  assert.equal(read(root, `.claude/${SKILL}`), read(TEMPLATE_ROOT, `.codex/${SKILL}`));
+  assert.ok(has(root, '.claude/skills/babysit-pr/references/pr-watcher.md'));
+  assert.ok(!has(root, '.codex'));
+  const manifest = JSON.parse(read(root, '.quality-gate/manifest.json')).files;
+  assert.ok(manifest.includes(`.claude/${SKILL}`));
+  const text = read(root, COPILOT);
+  assert.ok(text.startsWith(`${START}\n`));
+  assert.ok(text.includes(read(TEMPLATE_ROOT, COPILOT).trim()));
+  assert.ok(text.trimEnd().endsWith('<!-- quality-gate:end -->'));
+});
+
+test('agents: bloco do copilot é idempotente e preserva o texto e o CRLF do projeto', () => {
+  const root = yarnProject();
+  write(root, COPILOT, '# Regras do projeto\r\n\r\nNada de any.\r\n');
+  runInit(personal(root, { agents: ['copilot'] }));
+  runInit(personal(root));
+  const text = read(root, COPILOT);
+  assert.ok(text.startsWith('# Regras do projeto\r\n\r\nNada de any.\r\n'));
+  assert.equal(text.split(START).length, 2, 'um bloco só');
+  assert.doesNotMatch(text.replace(/\r\n/g, ''), /\n/, 'tudo em CRLF');
+  // Bloco desatualizado é trocado, o resto fica.
+  fs.writeFileSync(path.join(root, COPILOT), text.replace(/Copilot Review Instructions/, 'velho'));
+  runInit(personal(root));
+  assert.equal(read(root, COPILOT), text);
+});
+
+test('agents: padrões por modo, none, nome inválido e company opt-in', () => {
+  const root = yarnProject();
+  assert.deepEqual(runInit(personal(root)).install.agents, ['claude', 'codex']);
+  assert.ok(has(root, `.codex/${SKILL}`) && has(root, `.claude/${SKILL}`));
+  assert.ok(!has(root, COPILOT), 'o copilot-instructions cru do gate não vai mais sem copilot');
+  const company = yarnProject();
+  assert.deepEqual(runInit(base(company)).install.agents, []);
+  assert.ok(!has(company, '.codex') && !has(company, '.claude'));
+  const opted = yarnProject();
+  runInit(base(opted, { agents: ['codex'] }));
+  assert.ok(has(opted, `.codex/${SKILL}`));
+  assert.deepEqual(parseArgs(['--agents', 'none']).agents, []);
+  assert.deepEqual(parseArgs(['--agents', 'codex, claude']).agents, ['codex', 'claude']);
+  assert.equal(parseArgs([]).agents, null);
+  assert.throws(() => parseArgs(['--agents', 'claude,gpt']), /gpt/);
+});
+
+test('agents: --skip-codex vira atalho depreciado; agente removido fica e avisa', () => {
+  const root = yarnProject();
+  const skipped = runInit(personal(root, { skipCodex: true }));
+  assert.deepEqual(skipped.install.agents, ['claude']);
+  assert.ok(skipped.warnings.some((w) => /--skip-codex/.test(w) && /--agents/.test(w)));
+  assert.ok(!has(root, '.codex'));
+
+  const again = yarnProject();
+  runInit(personal(again, { agents: ['codex', 'copilot'] }));
+  write(again, `.codex/${SKILL}`, '# mexido\n');
+  const rerun = runInit(personal(again, { agents: ['claude'] }));
+  assert.equal(read(again, `.codex/${SKILL}`), '# mexido\n');
+  assert.ok(has(again, COPILOT));
+  assert.ok(rerun.warnings.some((w) => /codex/.test(w) && w.includes(`.codex/${SKILL}`)));
+  assert.ok(rerun.warnings.some((w) => /copilot/.test(w) && w.includes(COPILOT)));
+  // Voltar com o codex não vira conflito.
+  runInit(personal(again, { agents: ['codex'] }));
+  assert.equal(read(again, `.codex/${SKILL}`), read(TEMPLATE_ROOT, `.codex/${SKILL}`));
+});
+
+test('doctor: não exige o que o init deixou de fora por --agents e --no-dependabot', () => {
+  const { analyzeQualityGate, requiredFiles } = require('./doctor.cjs');
+  const files = requiredFiles('personal', { agents: ['claude'], dependabot: false });
+  for (const absent of [DEPENDABOT, COPILOT, `.codex/${SKILL}`]) assert.ok(!files.includes(absent), absent);
+  assert.ok(requiredFiles('personal', { agents: ['codex', 'copilot'] }).includes(COPILOT));
+  assert.ok(requiredFiles('full').includes(`.codex/${SKILL}`), 'instalação antiga sem agents');
+
+  const root = yarnProject();
+  runInit(personal(root, { agents: ['claude'], dependabot: false }));
+  const checks = analyzeQualityGate({ root }).checks;
+  assert.match(checks.find((check) => check.name === 'SKILL.md <= 500 linhas').detail, /linhas/);
+  const none = yarnProject();
+  runInit(personal(none, { agents: [] }));
+  const skill = analyzeQualityGate({ root: none }).checks.find(
+    (check) => check.name === 'SKILL.md <= 500 linhas',
+  );
+  assert.deepEqual([skill.level, skill.detail], ['ok', 'skill não instalada']);
 });

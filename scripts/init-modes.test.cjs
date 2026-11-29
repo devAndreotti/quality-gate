@@ -112,7 +112,8 @@ test('personal instala o inventário do QualityGate.ps1 -Init (menos experimenta
     file === '.github/FUNDING.yml';
   const divergence = (file) =>
     isExperimental(file) ||
-    ['scripts/build-tui.mjs', 'scripts/baseline.json'].includes(file) ||
+    // Spec 006: o copilot-instructions vira bloco só com --agents copilot (padrão: claude,codex).
+    ['scripts/build-tui.mjs', 'scripts/baseline.json', '.github/copilot-instructions.md'].includes(file) ||
     /\.example\.json$/.test(file);
   const expected = [
     ...tracked(TEMPLATE_ROOT, ['.github', 'scripts', '.quality-gate', '.codex']).filter(
