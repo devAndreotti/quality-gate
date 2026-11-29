@@ -6,6 +6,9 @@
     Código em inglês; comentários em português do Brasil (regra de global user).
 #>
 
+# PositionalBinding=$false: palavra solta (ex.: "help") não pode cair em -Hook e instalar hook;
+# vai para $Rest e mostra a ajuda.
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$Init,
     [switch]$Doctor,
@@ -14,11 +17,13 @@ param(
     [switch]$Report,
     [switch]$Dashboard,
     [switch]$Fix,
+    [ValidateSet('install', 'uninstall', 'status')]
     [string]$Hook,
     [switch]$Help,
 
-    # Flags específicas para o -Init
+    # Flags do -Init (repassadas para qg init --mode personal)
     [switch]$Sonar,
+    [string]$SonarOrg,
     [switch]$SkipCodex,
     [switch]$SkipBaseline,
     [switch]$SkipCommit,
@@ -28,11 +33,14 @@ param(
     [switch]$Force,
     [string]$Repo,
 
-    # Modo company (scripts/init.cjs): sem Sonar, sem extras pessoais, sem GitHub e sem commit
+    # Modo company (qg init --mode company): sem Sonar, sem extras pessoais e sem GitHub
     [switch]$Company,
     [string]$RunsOn,
     [string]$Branches,
-    [string]$SecretIgnore
+    [string]$SecretIgnore,
+
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$Rest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -135,34 +143,33 @@ function Show-Help {
     Write-QgSection -Title 'Comandos' -Color 'Blue' -Icon '▤'
     Write-QgEntryList -Entries @(
         [pscustomobject]@{ Command = 'qg'; Description = 'sem args: abre o menu interativo' }
-        [pscustomobject]@{ Command = 'qg-init'; Aliases = 'qg -Init'; Description = 'wizard interativo de instalação' }
+        [pscustomobject]@{ Command = 'qg-init'; Aliases = 'qg -Init'; Description = 'instala/atualiza (= qg init --mode personal)' }
         [pscustomobject]@{ Command = 'qg-doc'; Aliases = 'qg -Doctor'; Description = 'diagnóstico das ferramentas' }
         [pscustomobject]@{ Command = 'qg-chk'; Aliases = 'qg -Check'; Description = 'gate: falha (exit 1) se métricas regrediram' }
         [pscustomobject]@{ Command = 'qg-upd'; Aliases = 'qg -Update'; Description = 'atualiza o baseline de métricas' }
         [pscustomobject]@{ Command = 'qg-rpt'; Aliases = 'qg -Report'; Description = 'só consulta o relatório, nunca falha' }
         [pscustomobject]@{ Command = 'qg-dash'; Aliases = 'qg -Dashboard'; Description = 'painel ao vivo, refresh a cada 5s ([q] sai)' }
-        [pscustomobject]@{ Command = 'qg-fix'; Aliases = 'qg -Fix'; Description = 'auto-remediation: executa linters/formatters em modo fix' }
-        [pscustomobject]@{ Command = 'qg-hook'; Aliases = 'qg -Hook <install|uninstall>'; Description = 'gerencia hook pre-push do git' }
+        [pscustomobject]@{ Command = 'qg-fix'; Aliases = 'qg -Fix'; Description = 'linters/formatters em modo fix (= qg fix)' }
+        [pscustomobject]@{ Command = 'qg-hook'; Aliases = 'qg -Hook <install|uninstall|status>'; Description = 'hooks git do gate (= qg hook)' }
     )
     Write-Host ''
 
-    Write-QgSection -Title 'Flags do wizard (-Init)' -Color 'Blue' -Icon '◈'
+    Write-QgSection -Title 'Flags do -Init' -Color 'Blue' -Icon '◈'
     Write-QgEntryList -Entries @(
-        [pscustomobject]@{ Command = '-Sonar'; Description = 'configura org/token do SonarCloud' }
+        [pscustomobject]@{ Command = '-Sonar [-SonarOrg <org>]'; Description = 'inclui SonarCloud (org padrão: dono do remoto)' }
         [pscustomobject]@{ Command = '-SkipCodex'; Description = 'pula a cópia da pasta .codex/' }
         [pscustomobject]@{ Command = '-SkipBaseline'; Description = 'pula a captura do baseline inicial' }
-        [pscustomobject]@{ Command = '-SkipCommit'; Description = 'pula o commit automático no git' }
         [pscustomobject]@{ Command = '-SkipGitHub'; Description = 'pula branch protection e ruleset remoto' }
         [pscustomobject]@{ Command = '-Company'; Description = 'modo empresa: só gate, sem Sonar/extras (-RunsOn, -Branches, -SecretIgnore)' }
-        [pscustomobject]@{ Command = '-DryRun'; Description = 'executa em modo demonstração' }
-        [pscustomobject]@{ Command = '-Yes'; Description = 'confirma etapas com padrão seguro' }
-        [pscustomobject]@{ Command = '-Force'; Description = 'permite instalar em stack não Node' }
+        [pscustomobject]@{ Command = '-DryRun'; Description = 'mostra o que faria, sem gravar' }
+        [pscustomobject]@{ Command = '-Force'; Description = 'sobrescreve arquivo do projeto com o mesmo nome' }
         [pscustomobject]@{ Command = '-Repo <owner/repo>'; Description = 'força repositório específico' }
+        [pscustomobject]@{ Command = '-SkipCommit, -Yes'; Description = 'ignorados: o init não pergunta nem commita' }
     )
     Write-Host ''
 
     Write-QgHint -Text 'uso: qg-init | qg-chk | qg-upd | qg-doc | qg-rpt | qg-fix | qg-hook'
-    Write-QgHint -Text 'atalhos: qg-init [-Yes] [-Sonar] [-SkipCodex] [-SkipBaseline] [-SkipCommit] [-SkipGitHub] [-DryRun] [-Force] [-Repo <slug>]'
+    Write-QgHint -Text 'comandos novos (sem PowerShell): qg init --mode personal|company · qg fix · qg hook status'
     Write-Host ''
 }
 
@@ -239,38 +246,6 @@ function Get-GhKeyringToken {
 
 $script:QgInitSummary = @()
 
-function Write-InitBanner {
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$ProjectRoot,
-        [Parameter(Mandatory=$true)]
-        [string]$TemplateRoot,
-        [Parameter(Mandatory=$true)]
-        [string]$Mode
-    )
-    Write-QgHeader -Title 'Quality Gate Init' -Version 'v1.0' -Color 'Cyan' -Icon '◈'
-    Write-QgSection -Title 'Contexto' -Color 'Cyan' -Icon '◉'
-    Write-QgKeyValue -Label 'Projeto' -Value $ProjectRoot
-    Write-QgKeyValue -Label 'Template' -Value $TemplateRoot
-    Write-QgKeyValue -Label 'Modo' -Value $Mode
-    Write-Host ''
-}
-
-function Write-InitStep {
-    param(
-        [Parameter(Mandatory=$true)]
-        [int]$Number,
-        [Parameter(Mandatory=$true)]
-        [string]$Title,
-        [Parameter(Mandatory=$true)]
-        [string]$Description
-    )
-    Write-Host ''
-    Write-Host ("  [{0}/5] {1}" -f $Number, $Title) -ForegroundColor Yellow
-    Write-Host '  ────────────────────────────────────────────────────────────' -ForegroundColor DarkGray
-    Write-Host ("    {0}" -f $Description) -ForegroundColor DarkGray
-}
-
 function Write-InitItem {
     param(
         [Parameter(Mandatory=$true)]
@@ -325,11 +300,6 @@ function Get-ProjectProfile {
         return [pscustomobject]@{ Name = 'python-uv'; Detail = 'pipeline\pyproject.toml' }
     }
     return [pscustomobject]@{ Name = 'unknown'; Detail = 'stack nao detectada' }
-}
-
-function Test-ProjectProfileSupported {
-    param([Parameter(Mandatory=$true)][string]$Profile)
-    return $Profile -in @('node', 'python-uv')
 }
 
 # Passo 3 do wizard (GitHub via setup.js), extraído para função porque também
@@ -717,362 +687,57 @@ if (-not (Test-Path (Join-Path $TemplateRoot "scripts\setup.js"))) {
 
 $ProjectRoot = $pwd.Path
 
+# Palavra solta (ex.: "qg help"): ajuda; desconhecida: ajuda e exit 2. Nunca vira -Hook.
+if ($Rest) {
+    $isHelp = $Rest[0] -in @('help', '-h', '--help', '/?', 'ajuda')
+    if (-not $isHelp) {
+        Write-Host ("  argumento desconhecido: {0}" -f ($Rest -join ' ')) -ForegroundColor Yellow
+    }
+    Show-Help
+    if ($isHelp) { return }
+    exit 2
+}
+
 if ($Help) {
     Show-Help
     return
 }
 
-# ── Modo Init (Wizard) ────────────────────────────────────
-function Invoke-Init {
-    $script:QgInitSummary = @()
-    $mode = if ($DryRun) { 'DryRun (sem escrita, commit ou chamada mutável)' } elseif ($Yes) { 'Execução real (-Yes)' } else { 'Execução real' }
-    $projectProfile = Get-ProjectProfile -Root $ProjectRoot
-    Write-InitBanner -ProjectRoot $ProjectRoot -TemplateRoot $TemplateRoot -Mode $mode
-    Write-Host ("    Perfil    {0} ({1})" -f $projectProfile.Name, $projectProfile.Detail) -ForegroundColor Gray
-
-    if (-not (Test-ProjectProfileSupported -Profile $projectProfile.Name) -and -not $DryRun -and -not $Force) {
-        Write-Host ''
-        Write-Host '  PERFIL INCOMPATIVEL' -ForegroundColor Yellow
-        Write-Host '  ────────────────────────────────────────────────────────────' -ForegroundColor DarkGray
-        Write-Host '    Este pacote v1 suporta node e python-uv.' -ForegroundColor Yellow
-        Write-Host '    O perfil atual nao foi reconhecido; workflow poderia quebrar o CI.' -ForegroundColor Yellow
-        Write-Host '    Use -DryRun para inspecionar ou -Force se voce realmente quiser instalar mesmo assim.' -ForegroundColor Yellow
-        Add-InitSummary -Step 'Perfil' -Status 'fail' -Detail ("{0} nao suportado sem -Force" -f $projectProfile.Name)
-        Write-InitSummary
-        return
-    }
-
-    # Passo 1: Copiar arquivos
-    Write-InitStep -Number 1 -Title 'Arquivos do pacote' -Description 'Copia workflow, scripts, policy, skill local e sonar-project.properties.'
-    $confirm = Request-Step -Message "Deseja copiar arquivos base (.github, scripts, etc.) para o projeto?" -DefaultYes
-    if ($confirm -eq 'c') {
-        Write-Host "Setup cancelado pelo usuário." -ForegroundColor Red
-        return
-    }
-    if ($confirm -eq 's') {
-        $folders = @(".github", "scripts", ".quality-gate")
-        if (-not $SkipCodex) {
-            $folders += ".codex"
-        }
-        $existingBaselinePath = Join-Path $ProjectRoot "scripts\baseline.json"
-        $existingBaseline = $null
-        if (-not $DryRun -and (Test-Path $existingBaselinePath)) {
-            $existingBaseline = Get-Content -Raw $existingBaselinePath
-        }
-        
-        # policy.json, reports/ e o workflow gerado (quality-gate.yml) ficam fora da copia
-        # bruta: bootstrap-repo.cjs (chamado logo depois via setup.js) e quem escreve esses
-        # 3 de forma consciente do que ja existe no projeto-alvo (le antes de escrever,
-        # tailora pra superficie detectada do projeto). Copiar aqui primeiro com -Force
-        # fazia esse passo "inteligente" sempre encontrar o arquivo que ele mesmo tinha
-        # acabado de receber e concluir "ja existe, mantendo" -- nunca gerava a versao
-        # tailorada pro projeto-alvo, e vazava .quality-gate/reports/*.json (dados locais
-        # deste projeto) e .quality-gate/policy.json (com path absoluto pessoal, ver
-        # buildProjectPolicy) pra todo repo em que o qg-init roda.
-        $rawCopyExclude = @('policy.json', 'reports', 'quality-gate.yml')
-        foreach ($folder in $folders) {
-            $src = Join-Path $TemplateRoot $folder
-            $dst = Join-Path $ProjectRoot $folder
-            if (Test-Path $src) {
-                if ($DryRun) {
-                    Write-DryRunPlan "Copiaria pasta $folder para $dst"
-                } else {
-                    Write-InitItem "Copiando pasta $folder..."
-                    if (-not (Test-Path $dst)) {
-                        New-Item -ItemType Directory -Path $dst -Force | Out-Null
-                    }
-                    Copy-Item -Path "$src\*" -Destination $dst -Recurse -Force -Exclude $rawCopyExclude
-                }
-            }
-        }
-
-        if ($null -ne $existingBaseline) {
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-            [System.IO.File]::WriteAllText($existingBaselinePath, $existingBaseline, $utf8NoBom)
-            Write-InitItem "Baseline existente preservado."
-        }
-
-        $rootFiles = @("VERSION", "CHANGELOG.md")
-        foreach ($file in $rootFiles) {
-            $src = Join-Path $TemplateRoot $file
-            $dst = Join-Path $ProjectRoot $file
-            # O CHANGELOG do projeto é dele: só copia o do gate quando não existe nenhum.
-            if ($file -eq 'CHANGELOG.md' -and (Test-Path $dst)) {
-                Write-InitItem "CHANGELOG.md do projeto mantido." 'DarkGray'
-                continue
-            }
-            if (Test-Path $src) {
-                if ($DryRun) {
-                    Write-DryRunPlan "Copiaria $file para $dst"
-                } else {
-                    Write-InitItem "Copiando $file..."
-                    Copy-Item -Path $src -Destination $dst -Force
-                }
-            }
-        }
-        
-        # Copia propriedades do Sonar
-        $sonarSrc = Join-Path $TemplateRoot "sonar-project.properties"
-        $sonarDst = Join-Path $ProjectRoot "sonar-project.properties"
-        if (Test-Path $sonarSrc) {
-            if ($DryRun) {
-                Write-DryRunPlan "Copiaria sonar-project.properties para $sonarDst"
-            } else {
-                Write-InitItem "Copiando sonar-project.properties..."
-                Copy-Item -Path $sonarSrc -Destination $sonarDst -Force
-            }
-        }
-        
-        # Remove scripts específicos de administração no destino
-        $cleanScripts = @("QualityGate.ps1", "QualityGate.test.ps1")
-        foreach ($script in $cleanScripts) {
-            $unwanted = Join-Path $ProjectRoot "scripts\$script"
-            if (Test-Path $unwanted) {
-                if ($DryRun) {
-                    Write-DryRunPlan "Removeria script administrativo $unwanted"
-                } else {
-                    Remove-Item -Path $unwanted -Force
-                }
-            }
-        }
-        # Testes internos do quality-gate (*.test.cjs) só fazem sentido no repo fonte;
-        # não pertencem ao projeto-alvo (ex: "release metadata == 1.0.0" checa o proprio pacote).
-        $scriptsDestDir = Join-Path $ProjectRoot "scripts"
-        if (Test-Path $scriptsDestDir) {
-            $internalTests = Get-ChildItem -Path $scriptsDestDir -Filter "*.test.cjs" -File -ErrorAction SilentlyContinue
-            foreach ($testFile in $internalTests) {
-                if ($DryRun) {
-                    Write-DryRunPlan "Removeria teste interno $($testFile.FullName)"
-                } else {
-                    Remove-Item -Path $testFile.FullName -Force
-                }
-            }
-        }
-        
-        if ($DryRun) {
-            Write-Host '    ✓ DryRun: cópia de arquivos simulada.' -ForegroundColor Green
-            Add-InitSummary -Step 'Arquivos' -Status 'ok' -Detail 'simulado'
-        } else {
-            Write-Host '    ✓ Cópia de arquivos concluída.' -ForegroundColor Green
-            Add-InitSummary -Step 'Arquivos' -Status 'ok' -Detail 'copiados'
-        }
-
-        $configJs = if ($DryRun) { Join-Path $TemplateRoot "scripts\configure-project.cjs" } else { Join-Path $ProjectRoot "scripts\configure-project.cjs" }
-        if (Test-Path $configJs) {
-            Write-InitItem "Configurando perfil $($projectProfile.Name)..."
-            $configArgs = @("--project", $ProjectRoot, "--profile", $projectProfile.Name, "--template-root", $TemplateRoot)
-            if (-not $Sonar) {
-                $configArgs += "--skip-sonar"
-            }
-            if ($DryRun) {
-                $configArgs += "--dry-run"
-            }
-            & node $configJs $configArgs
-            if ($LASTEXITCODE -ne 0) {
-                Add-InitSummary -Step 'Perfil' -Status 'fail' -Detail "configure-project retornou $LASTEXITCODE"
-                Write-InitSummary
-                Write-Error "Falha ao configurar perfil do projeto."
-            }
-            Add-InitSummary -Step 'Perfil' -Status 'ok' -Detail $projectProfile.Name
-        } else {
-            Add-InitSummary -Step 'Perfil' -Status 'warn' -Detail 'configure-project ausente'
-        }
-    } else {
-        Write-InitItem 'Cópia pulada.' 'DarkGray'
-        Add-InitSummary -Step 'Arquivos' -Status 'skip' -Detail 'pulado'
-    }
-
-    # Passo 2: Configurar .gitignore
-    Write-InitStep -Number 2 -Title '.gitignore' -Description 'Ignora estado local e relatórios gerados em .quality-gate/.'
-    $confirm = Request-Step -Message "Deseja adicionar os paths do Quality Gate no .gitignore?" -DefaultYes
-    if ($confirm -eq 'c') {
-        Write-Host "Setup cancelado pelo usuário." -ForegroundColor Red
-        return
-    }
-    if ($confirm -eq 's') {
-        $gitignore = Join-Path $ProjectRoot ".gitignore"
-        $entries = @(
-            ".quality-gate/state.json",
-            ".quality-gate/reports/"
-        )
-        
-        if (-not (Test-Path $gitignore)) {
-            if ($DryRun) {
-                Write-DryRunPlan "Criaria arquivo .gitignore"
-                $lines = @()
-            } else {
-                New-Item -ItemType File -Path $gitignore -Force | Out-Null
-                $lines = Get-Content $gitignore -ErrorAction SilentlyContinue
-            }
-        } else {
-            $lines = Get-Content $gitignore -ErrorAction SilentlyContinue
-        }
-        if ($null -eq $lines) { $lines = @() }
-        
-        $toAdd = @()
-        foreach ($entry in $entries) {
-            $exists = $false
-            foreach ($line in $lines) {
-                if ($line.Trim() -eq $entry) {
-                    $exists = $true
-                    break
-                }
-            }
-            if (-not $exists) {
-                $toAdd += $entry
-            }
-        }
-        
-        if ($toAdd.Count -gt 0) {
-            if ($DryRun) {
-                foreach ($entry in $toAdd) {
-                    Write-DryRunPlan "Adicionaria no .gitignore: $entry"
-                }
-                Write-Host '    ✓ DryRun: .gitignore simulado.' -ForegroundColor Green
-                Add-InitSummary -Step 'Gitignore' -Status 'ok' -Detail 'simulado'
-            } else {
-                $nextLines = @($lines)
-                if ($nextLines.Count -gt 0 -and $nextLines[-1] -ne "") {
-                    $nextLines += ""
-                }
-                $nextLines += "# Quality Gate"
-                foreach ($entry in $toAdd) {
-                    $nextLines += $entry
-                    Write-InitItem "Adicionado: $entry"
-                }
-                $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-                [System.IO.File]::WriteAllText($gitignore, (($nextLines -join "`n") + "`n"), $utf8NoBom)
-                Write-Host '    ✓ .gitignore atualizado.' -ForegroundColor Green
-                Add-InitSummary -Step 'Gitignore' -Status 'ok' -Detail 'atualizado'
-            }
-        } else {
-            Write-Host '    ✓ .gitignore já configurado.' -ForegroundColor Green
-            Add-InitSummary -Step 'Gitignore' -Status 'ok' -Detail 'já configurado'
-        }
-    } else {
-        Write-InitItem 'Atualização de .gitignore pulada.' 'DarkGray'
-        Add-InitSummary -Step 'Gitignore' -Status 'skip' -Detail 'pulado'
-    }
-
-    # Passo 3: Configurar GitHub via setup.js
-    Write-InitStep -Number 3 -Title 'GitHub' -Description 'Configura bootstrap, branch protection, PR ruleset e secrets opcionais.'
-    Invoke-GitHubSetupStep
-
-    # Passo 4: Capturar baseline inicial
-    Write-InitStep -Number 4 -Title 'Baseline' -Description 'Lê coverage do projeto (Jest ou pytest-cov) e grava scripts/baseline.json.'
-    if ($SkipBaseline) {
-        Write-InitItem 'Captura de baseline pulada por parâmetro.' 'DarkGray'
-        Add-InitSummary -Step 'Baseline' -Status 'skip' -Detail 'pulado por flag'
-    } else {
-        $confirm = Request-Step -Message "Deseja gerar o baseline de métricas inicial (quality-gate.js init)?" -DefaultYes
-        if ($confirm -eq 'c') {
-            Write-Host "Setup cancelado pelo usuário." -ForegroundColor Red
-            return
-        }
-        if ($confirm -eq 's') {
-            $gateJs = if ($DryRun) { Join-Path $TemplateRoot "scripts\quality-gate.js" } else { Join-Path $ProjectRoot "scripts\quality-gate.js" }
-            if (Test-Path $gateJs) {
-                Write-InitItem 'Executando quality-gate.js init...'
-                $gateArgs = @("init")
-                if ($DryRun) {
-                    $gateArgs += "--dry-run"
-                }
-                & node $gateJs $gateArgs
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Warning "Não foi possível gerar o baseline automático (relatório de coverage ausente?)."
-                    if ($projectProfile.Name -eq 'python-uv') {
-                        Write-Warning "No TCC/Python: cd pipeline; uv run pytest --basetemp .pytest-tmp-qg -q --cov=src --cov-report=json:../coverage/coverage.json --cov-report=xml:../coverage/coverage.xml --cov-report=term-missing; cd ..; qg-upd"
-                    } else {
-                        Write-Warning "Em Node: npm run test:coverage:ci; qg-upd"
-                    }
-                    Add-InitSummary -Step 'Baseline' -Status 'warn' -Detail 'coverage ausente'
-                } else {
-                    Write-Host '    ✓ Baseline inicial gravado com sucesso.' -ForegroundColor Green
-                    Add-InitSummary -Step 'Baseline' -Status 'ok' -Detail $(if ($DryRun) { 'simulado' } else { 'gravado' })
-                }
-            } else {
-                Add-InitSummary -Step 'Baseline' -Status 'fail' -Detail 'quality-gate.js ausente'
-                Write-InitSummary
-                Write-Error "quality-gate.js não foi encontrado no projeto!"
-            }
-        } else {
-            Write-InitItem 'Captura de baseline pulada.' 'DarkGray'
-            Add-InitSummary -Step 'Baseline' -Status 'skip' -Detail 'pulado'
-        }
-    }
-
-    # Passo 5: Fazer commit inicial
-    Write-InitStep -Number 5 -Title 'Commit' -Description 'Stagia arquivos do Quality Gate e cria commit inicial opcional.'
-    if ($SkipCommit) {
-        Write-InitItem 'Commit pulado por parâmetro.' 'DarkGray'
-        Add-InitSummary -Step 'Commit' -Status 'skip' -Detail 'pulado por flag'
-    } else {
-        $confirm = Request-Step -Message "Deseja commitar as alterações do Quality Gate na branch atual?" -DefaultYes
-        if ($confirm -eq 'c') {
-            Write-Host "Setup cancelado pelo usuário." -ForegroundColor Red
-            return
-        }
-        if ($confirm -eq 's') {
-            if ($DryRun) {
-                Write-DryRunPlan "Executaria git add dos arquivos do Quality Gate"
-                Write-DryRunPlan "Executaria git commit -m 'chore: configurar Quality Gate'"
-                Add-InitSummary -Step 'Commit' -Status 'ok' -Detail 'simulado'
-            } elseif (Test-Path (Join-Path $ProjectRoot ".git")) {
-                git add .github/ scripts/ .quality-gate/
-                if (-not $SkipCodex -and (Test-Path (Join-Path $ProjectRoot ".codex"))) {
-                    git add .codex/
-                }
-                if (Test-Path (Join-Path $ProjectRoot "sonar-project.properties")) {
-                    git add sonar-project.properties
-                }
-                if (Test-Path (Join-Path $ProjectRoot ".gitignore")) {
-                    git add .gitignore
-                }
-
-                git diff --cached --quiet
-                if ($LASTEXITCODE -eq 0) {
-                    Write-Warning "Nada staged para commitar."
-                    Add-InitSummary -Step 'Commit' -Status 'warn' -Detail 'nada staged'
-                } else {
-                    git commit -m "chore: configurar Quality Gate"
-                    if ($LASTEXITCODE -ne 0) {
-                        Add-InitSummary -Step 'Commit' -Status 'fail' -Detail 'git commit falhou'
-                        Write-InitSummary
-                        Write-Error "Falha ao criar commit automático."
-                    }
-                    Write-Host '    ✓ Commit efetuado.' -ForegroundColor Green
-                    Add-InitSummary -Step 'Commit' -Status 'ok' -Detail 'commit criado'
-                }
-            } else {
-                Write-Warning "Pasta .git não encontrada na raiz. Pulando commit automático."
-                Add-InitSummary -Step 'Commit' -Status 'skip' -Detail 'sem .git'
-            }
-        } else {
-            Write-InitItem 'Commit automático pulado.' 'DarkGray'
-            Add-InitSummary -Step 'Commit' -Status 'skip' -Detail 'pulado'
-        }
-    }
-
-    Write-InitSummary
-    Write-Host '    ✓ Setup do Quality Gate finalizado.' -ForegroundColor Green
-    return
+function Write-QgNewCommand {
+    param([Parameter(Mandatory=$true)][string]$Command)
+    Write-QgHint -Text ("-> comando novo, sem PowerShell: {0}" -f $Command) -Color 'Yellow'
 }
 
-if ($Init -and $Company) {
-    $initArgs = @((Join-Path $TemplateRoot 'scripts\init.cjs'), '--project', $ProjectRoot)
-    if ($RunsOn) { $initArgs += @('--runs-on', $RunsOn) }
-    if ($Branches) { $initArgs += @('--branches', $Branches) }
-    if ($SecretIgnore) { $initArgs += @('--secret-ignore', $SecretIgnore) }
+# -Init delega para o qg init em Node (scripts/init.cjs): o wizard antigo virou --mode personal.
+# Inventário e paridade em specs/005-instalador-unico-poda/plan.md.
+function Invoke-Init {
+    $mode = if ($Company) { 'company' } else { 'personal' }
+    $initArgs = @('init', '--mode', $mode, '--project', $ProjectRoot)
+    if ($Company) {
+        if ($RunsOn) { $initArgs += @('--runs-on', $RunsOn) }
+        if ($Branches) { $initArgs += @('--branches', $Branches) }
+        if ($SecretIgnore) { $initArgs += @('--secret-ignore', $SecretIgnore) }
+    } else {
+        if ($Sonar) { $initArgs += '--sonar' }
+        if ($SonarOrg) { $initArgs += @('--sonar-org', $SonarOrg) }
+        if ($Repo) { $initArgs += @('--repo', $Repo) }
+        if ($SkipCodex) { $initArgs += '--skip-codex' }
+        if ($SkipGitHub) { $initArgs += '--skip-github' }
+    }
     if ($SkipBaseline) { $initArgs += '--skip-baseline' }
     if ($DryRun) { $initArgs += '--dry-run' }
     if ($Force) { $initArgs += '--force' }
-    & node @initArgs
-    exit $LASTEXITCODE
+    Write-QgNewCommand ("qg {0}" -f (($initArgs | Where-Object { $_ -ne $ProjectRoot -and $_ -ne '--project' }) -join ' '))
+    & node (Join-Path $TemplateRoot 'scripts\qg.cjs') @initArgs
+    $script:QgInitExit = $LASTEXITCODE
+    if ($script:QgInitExit -eq 0 -and -not $DryRun -and -not $SkipCommit) {
+        Write-QgHint -Text 'o init não commita: revise com git status e commite.'
+    }
 }
 
 if ($Init) {
     Invoke-Init
-    return
+    exit $script:QgInitExit
 }
 
 # ── Ações de rotina ───────────────────────────────────────
@@ -1130,26 +795,26 @@ function Invoke-ReportAction {
     & node $gateJs report
 }
 
-function Invoke-HookAction {
-    param([string]$Action = 'install')
-    $hookJs = Join-Path $ProjectRoot 'scripts\git-hooks.cjs'
-    if (-not (Test-Path $hookJs)) {
-        Show-QgNotInstalled -MissingFile 'git-hooks.cjs'
+function Invoke-QgProjectCli {
+    param([Parameter(Mandatory=$true)][string[]]$Arguments)
+    $qgJs = Join-Path $ProjectRoot 'scripts\qg.cjs'
+    if (-not (Test-Path $qgJs)) {
+        Show-QgNotInstalled -MissingFile 'qg.cjs'
         return
     }
-    Write-Host "🪝 Gerenciando git hook pre-push ($Action)..." -ForegroundColor Cyan
-    $forceFlag = if ($Force) { '--force' } else { '' }
-    & node $hookJs $Action --root $ProjectRoot $forceFlag
+    Write-QgNewCommand ("qg {0}" -f ($Arguments -join ' '))
+    & node $qgJs @Arguments
+}
+
+function Invoke-HookAction {
+    param([string]$Action = 'install')
+    $hookArgs = @('hook', $Action, '--root', $ProjectRoot)
+    if ($Force) { $hookArgs += '--force' }
+    Invoke-QgProjectCli -Arguments $hookArgs
 }
 
 function Invoke-FixAction {
-    $localValidate = Join-Path $ProjectRoot 'scripts\local-validate.cjs'
-    if (-not (Test-Path $localValidate)) {
-        Show-QgNotInstalled -MissingFile 'local-validate.cjs'
-        return
-    }
-    Write-Host "🛠️  Executando auto-remediation (qg fix)..." -ForegroundColor Cyan
-    & node $localValidate --project $ProjectRoot --fix
+    Invoke-QgProjectCli -Arguments @('fix')
 }
 
 function Invoke-LocalValidateAction {
@@ -1194,8 +859,8 @@ function Invoke-DashboardAction {
     & node $dashboardJs $ProjectRoot
 }
 
-if ($Fix) { Invoke-FixAction; return }
-if ($Hook) { Invoke-HookAction -Action $Hook; return }
+if ($Fix) { Invoke-FixAction; exit $LASTEXITCODE }
+if ($Hook) { Invoke-HookAction -Action $Hook; exit $LASTEXITCODE }
 if ($Doctor) { Invoke-DoctorAction; return }
 if ($Check) { Invoke-CheckAction; return }
 if ($Update) { Invoke-UpdateAction; return }
