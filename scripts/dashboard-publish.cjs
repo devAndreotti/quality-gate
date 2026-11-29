@@ -16,6 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { collectState, parseRepoSlug } = require('./dashboard.cjs');
 const { PAGE_CSS, assertNotTracked } = require('./lib/html-theme.cjs');
+const { queueMessage } = require('./lib/queue-alert.cjs');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 const REPORT_PATH = path.join('.quality-gate', 'reports', 'dashboard.html');
@@ -98,15 +99,22 @@ function checkClass(check) {
   return ['other', check.conclusion || 'desconhecido'];
 }
 
-function renderChecks(checks, base = 'main') {
-  if (!checks) return '<p class="muted">Checks indisponíveis.</p>';
-  if (checks.error) return `<p class="warn">${escapeHtml(checks.error)}</p>`;
+function queueChip(queue) {
+  if (!queue) return '';
+  const href = /^https:\/\/github\.com\//.test(queue.url || '') ? ` href="${escapeHtml(queue.url)}"` : '';
+  return `<p><a class="chip warn"${href}>${escapeHtml(queueMessage(queue))}</a> ${escapeHtml(queue.workflow)} · ${escapeHtml(queue.branch)}</p>`;
+}
+
+function renderChecks(checks, base = 'main', queue = null) {
+  const stuck = queueChip(queue);
+  if (!checks) return '<p class="muted">Checks indisponíveis.</p>' + stuck;
+  if (checks.error) return `<p class="warn">${escapeHtml(checks.error)}</p>${stuck}`;
   const counts = checks.counts || {};
   const summary =
     `<p>Commit <code>${escapeHtml(String(checks.sha).slice(0, 7))}</code> de ${escapeHtml(base)} · ` +
     `<span class="ok">${counts.ok ?? 0} ok</span> · <span class="fail">${counts.fail ?? 0} falha</span> · ` +
     `<span class="warn">${counts.running ?? 0} em andamento</span> · ${counts.other ?? 0} outros</p>`;
-  if (!checks.checks?.length) return summary + '<p class="muted">Nenhum check reportado ainda.</p>';
+  if (!checks.checks?.length) return summary + stuck + '<p class="muted">Nenhum check reportado ainda.</p>';
   const rows = checks.checks
     .map((check) => {
       const [cls, label] = checkClass(check);
@@ -119,6 +127,7 @@ function renderChecks(checks, base = 'main') {
     .join('\n');
   return (
     summary +
+    stuck +
     `<table><thead><tr><th>Check</th><th>Último resultado</th></tr></thead><tbody>\n${rows}\n</tbody></table>`
   );
 }
@@ -182,7 +191,7 @@ ${renderRatchet(state.ratchet, root)}
 </section>
 
 <section><h2>CI · último commit de ${escapeHtml(base)}</h2>
-${renderChecks(state.checks, base)}
+${renderChecks(state.checks, base, state.queue)}
 </section>
 
 <section><h2>PR · último snapshot</h2>
@@ -197,12 +206,14 @@ ${renderSnapshot(state.snapshot, root)}
 }
 
 // Abre o arquivo no navegador padrão, sem esperar.
+/** @returns {[string, string[]]} */
 function openCommand(file, platform = process.platform) {
   if (platform === 'win32') return ['explorer.exe', [file]];
   if (platform === 'darwin') return ['open', [file]];
   return ['xdg-open', [file]];
 }
 
+/** @param {Function} [spawn] */
 function openFile(file, spawn = childProcess.spawn) {
   const [cmd, args] = openCommand(file);
   // Abridor do sistema com o caminho absoluto que o próprio usuário escolheu.

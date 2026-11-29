@@ -260,3 +260,20 @@ test('openHtml publishes into .quality-gate/reports and opens the file', () => {
   assert.equal(out, path.join('/repo', '.quality-gate', 'reports', 'dashboard.html'));
   assert.deepEqual(opened, [out]);
 });
+
+test('render warns about a run stuck in the queue, below the CI checks', () => {
+  const queue = {
+    minutes: 180,
+    workflow: 'Quality Gate',
+    branch: 'feature/x',
+    selfHosted: false,
+    url: 'https://github.com/o/r/actions/runs/1',
+  };
+  const out = render('/tmp/none', baseState({ checks: { sha: 'abc1234', checks: [] }, queue }));
+  assert.match(out, /⏸ Quality Gate · feature\/x {2}na fila há 3 h — runner offline\?/);
+  assert.doesNotMatch(render('/tmp/none', baseState({ checks: { sha: 'abc1234', checks: [] } })), /na fila/);
+});
+
+test('collectState has no queue alert without a GitHub remote', (t) => {
+  assert.equal(collectState(makeTempRepo(t)).queue, null);
+});

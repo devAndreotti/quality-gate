@@ -221,6 +221,15 @@
             }
           },
           "additionalProperties": false
+        },
+        "newCodeFindings": {
+          "type": "string",
+          "enum": [
+            "advisory",
+            "block"
+          ],
+          "default": "advisory",
+          "description": "Lint e duplicação no código novo (new-code-findings.cjs, new-code-duplication.cjs): advisory só lista; block sai com 1 se houver achado nas linhas adicionadas."
         }
       },
       "additionalProperties": false
@@ -412,8 +421,19 @@
         "mode": {
           "enum": [
             "full",
-            "company"
+            "company",
+            "personal"
           ]
+        },
+        "experimental": {
+          "type": "boolean"
+        },
+        "sonar": {
+          "type": "boolean"
+        },
+        "sonarOrg": {
+          "type": "string",
+          "minLength": 1
         },
         "runsOn": {
           "type": "array",
@@ -435,6 +455,15 @@
             "type": "string",
             "minLength": 1
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "secretScan": {
+      "type": "object",
+      "properties": {
+        "entropy": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

@@ -107,6 +107,7 @@ async function annotateAges(items, { fetchPublishedAt, now, maxAgeDays }) {
 }
 
 /** Consulta a data de publicação exata de uma versão via `npm view`. Pode lançar erro. */
+/** @param {Function} [exec] */
 function npmViewFetcher(name, version, exec = childProcess.execFileSync) {
   const out = exec('npm', ['view', `${name}@${version}`, 'time', '--json'], {
     encoding: 'utf8',
@@ -120,6 +121,7 @@ function npmViewFetcher(name, version, exec = childProcess.execFileSync) {
   return hit ? hit[version] : null;
 }
 
+/** @param {Function} [exec] */
 function readBaseLockfile(base, exec = childProcess.execFileSync) {
   let text;
   try {

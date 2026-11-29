@@ -14,6 +14,7 @@ test('parseArgs supports pr, max-cycles, json, and once', () => {
   assert.equal(argsEqual.pr, 99);
   assert.equal(argsEqual.maxCycles, 5);
   assert.equal(argsEqual.repo, 'owner/repo');
+  assert.equal(parseArgs(['12']).pr, 12);
 });
 
 test('decideLoopState returns terminal for closed or merged PRs', () => {
@@ -179,4 +180,15 @@ test('runBabysitCycle combines snapshot and diagnosis without fixing code', () =
   assert.equal(result.pr, 42);
   assert.deepEqual(result.actions, ['fix_lint']);
   assert.equal(result.loop.next, 'fix');
+});
+
+test('printHuman shows the PR, the reason and the next step in Portuguese', () => {
+  const { printHuman } = require('./babysit-loop.cjs');
+  const lines = [];
+  printHuman({ pr: 7, actions: [], loop: { reason: 'ci pending', next: 'wait' } }, (l) => lines.push(l));
+  const out = lines.join('\n');
+  assert.match(out, /PR: +#7/);
+  assert.match(out, /Motivo: +ci pending/);
+  assert.match(out, /Próximo: esperar o CI/);
+  assert.match(out, /Ações: +nenhuma/);
 });

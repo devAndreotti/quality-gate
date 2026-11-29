@@ -7,10 +7,12 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { fetchCodeScanningAlerts, summarizeAlerts } = require('./lib/code-alerts.cjs');
+const { ghInvocation } = require('./lib/github.cjs');
 
 function defaultExec(file, args) {
+  const call = ghInvocation(file, args);
   return childProcess
-    .execFileSync(file, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    .execFileSync(call.file, call.args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
     .trim();
 }
 

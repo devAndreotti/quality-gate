@@ -52,6 +52,20 @@ const GROUPS = [
         desc: 'linhas novas contra a branch base',
       },
       {
+        key: 'l',
+        name: 'newcode',
+        icon: 0xf0c19,
+        title: 'Código novo',
+        desc: 'lint só nas linhas novas (ci.newCodeFindings)',
+      },
+      {
+        key: 'u',
+        name: 'newdup',
+        icon: 0xf0c19,
+        title: 'Duplicação nova',
+        desc: 'clones do jscpd nas linhas novas',
+      },
+      {
         key: 's',
         name: 'secrets',
         icon: 0xf0306,
@@ -93,6 +107,13 @@ const GROUPS = [
         desc: 'CI, revisões e bloqueios desta branch',
       },
       {
+        key: 'b',
+        name: 'babysit',
+        icon: 0xf0208,
+        title: 'Babysit do PR',
+        desc: 'um ciclo de diagnóstico: CI, revisões e próximo passo',
+      },
+      {
         key: 'e',
         name: 'status',
         icon: 0xf02a2,
@@ -118,6 +139,21 @@ const GROUPS = [
         icon: 0xf01e7,
         title: 'Frota',
         desc: 'vários repos do GitHub, com página HTML',
+      },
+      {
+        key: 'x',
+        name: 'fix',
+        icon: 0xf0ad,
+        title: 'Corrigir',
+        desc: 'linters e formatters em modo fix',
+      },
+      {
+        key: 'k',
+        name: 'hook',
+        icon: 0xf0841,
+        title: 'Hooks git',
+        desc: 'pre-push e pre-commit (install, uninstall, status)',
+        menu: false,
       },
       {
         key: 'i',
@@ -150,6 +186,16 @@ const COMMANDS = {
       path.join(cwd, '.quality-gate', 'reports', 'pr-snapshot.json'),
     ],
   },
+  // Um ciclo do babysit-loop; o PR padrão é o da branch (gh pr view). Sem PR: código 2.
+  babysit: {
+    script: 'babysit-loop.cjs',
+    args: (cwd, extras, exec) => {
+      if (extras.some((arg) => arg.startsWith('--pr') || /^\d+$/.test(arg))) return ['--once'];
+      const pr = exec(cwd, 'gh', ['pr', 'view', '--json', 'number', '-q', '.number']);
+      if (!pr) return { code: 2, out: 'esta branch não tem PR; passe o número: qg babysit 7' };
+      return ['--pr', pr, '--once'];
+    },
+  },
   secrets: { script: 'secret-scan.cjs', args: [] },
   coverage: {
     script: 'quality-gate.js',
@@ -157,6 +203,14 @@ const COMMANDS = {
   },
   diff: {
     script: 'diff-coverage-gate.cjs',
+    args: (cwd, extras) => (extras.includes('--base') ? [] : ['--base', `origin/${baseBranch(cwd)}`]),
+  },
+  newcode: {
+    script: 'new-code-findings.cjs',
+    args: (cwd, extras) => (extras.includes('--base') ? [] : ['--base', `origin/${baseBranch(cwd)}`]),
+  },
+  newdup: {
+    script: 'new-code-duplication.cjs',
     args: (cwd, extras) => (extras.includes('--base') ? [] : ['--base', `origin/${baseBranch(cwd)}`]),
   },
   commits: { script: 'commit-lint.cjs', args: [] },
@@ -172,6 +226,10 @@ const COMMANDS = {
     args: (cwd, extras) => (extras.includes('--root') ? [] : ['--root', cwd]),
   },
   status: { script: 'qg-status.cjs', args: [] },
+  fix: { script: 'local-validate.cjs', args: ['--fix'] },
+  // hook.cjs exige a ação primeiro e recusa ação desconhecida com exit 2 (o git-hooks.cjs
+  // trataria "status" como install). Sem defaults: o --root padrão é o cwd.
+  hook: { script: 'hook.cjs', args: [] },
 };
 
 // Checkout do gate: VERSION na raiz. Projeto instalado pelo init: .quality-gate/VERSION.
@@ -217,10 +275,15 @@ const NEEDS_PROJECT = new Set([
   'html',
   'pr',
   'snapshot',
+  'babysit',
   'coverage',
   'diff',
+  'newcode',
+  'newdup',
   'doctor',
   'status',
+  'fix',
+  'hook',
 ]);
 
 function samePath(a, b) {
@@ -320,17 +383,18 @@ const HELP = renderHelp(palette(false), path.resolve(__dirname, '..'));
 // Detalhes de cada comando para `qg help <comando>`: o que lê, o que grava e exemplos.
 const DETAILS = {
   pr: [
-    'Roda a validação local do PR: install, lint, testes, build, ratchet e segredos.',
-    'grava .quality-gate/reports/local-validation.json',
-    ['qg pr'],
+    'Roda a validação local do PR: install, lint, testes, build, ratchet e segredos. Com --staged, só os arquivos em stage: secret-scan, prettier e eslint em paralelo (sai 0 se nada estiver em stage).',
+    'grava .quality-gate/reports/local-validation.json (o --staged não grava relatório)',
+    ['qg pr', 'qg pr --staged   # rápido, para o pre-commit'],
   ],
   coverage: [
-    'Compara cobertura e tamanho de arquivo com scripts/baseline.json.',
+    'Compara cobertura e tamanho de arquivo com scripts/baseline.json. --sarif <arquivo> grava as regressões em SARIF (qg-ratchet).',
     'lê coverage/ (rode os testes com coverage antes)',
     [
       'qg coverage',
       'qg coverage report',
       'qg coverage update   # aceita os números atuais como novo baseline',
+      'qg coverage check --sarif .quality-gate/reports/ratchet.sarif',
     ],
   ],
   diff: [
@@ -338,10 +402,30 @@ const DETAILS = {
     'lê coverage/lcov.info e o git diff',
     ['qg diff', 'qg diff --base origin/main'],
   ],
+  newcode: [
+    'Achados de lint (ESLint) só nas linhas que o PR adicionou. Modo em ci.newCodeFindings: advisory (padrão, sai 0) ou block (sai 1).',
+    'lê o git diff e roda o eslint do projeto',
+    [
+      'qg newcode',
+      'qg newcode --base origin/main --json',
+      'qg newcode --strict   # bloqueia mesmo com a policy em advisory',
+    ],
+  ],
+  newdup: [
+    'Clones do jscpd que envolvem linhas adicionadas pelo PR. Mesmo modo (ci.newCodeFindings). Sem jscpd no projeto, pula com aviso.',
+    'lê o git diff e roda o jscpd do projeto (relatório em .quality-gate/reports/jscpd/)',
+    ['qg newdup', 'qg newdup --report .quality-gate/reports/jscpd/jscpd-report.json', 'qg newdup --strict'],
+  ],
   secrets: [
-    'Procura chaves, tokens e senhas.',
-    'lê os arquivos do repo (ou o diff, ou o histórico)',
-    ['qg secrets --all', 'qg secrets --diff', 'qg secrets --history'],
+    'Procura chaves, tokens e senhas. Falha só em achado novo: os aceitos ficam em .quality-gate/secrets-baseline.json (impressão digital, sem o segredo). Comentário "qg:allow <motivo>" no fim da linha ignora aquela linha. Alta entropia e tokens em base64 saem como aviso (desliga com policy.secretScan.entropy: false).',
+    'lê os arquivos do repo (ou o diff, ou o histórico); --update-baseline grava o baseline; --sarif grava SARIF (qg-secrets)',
+    [
+      'qg secrets --all',
+      'qg secrets --diff',
+      'qg secrets --history',
+      'qg secrets --update-baseline   # aceita os achados atuais',
+      'qg secrets --all --sarif .quality-gate/reports/secrets.sarif',
+    ],
   ],
   commits: ['Valida as mensagens de commit no padrão Conventional Commits.', 'lê o git log', ['qg commits']],
   dashboard: [
@@ -359,6 +443,11 @@ const DETAILS = {
     'grava .quality-gate/reports/pr-snapshot.json',
     ['qg snapshot', 'qg snapshot --pr 5'],
   ],
+  babysit: [
+    'Roda um ciclo de diagnóstico do PR (babysit-loop --once): CI, revisões, bloqueios e o próximo passo. O loop contínuo (corrigir, pushar, esperar) é feito pelo agente, com a skill babysit-pr.',
+    'lê o PR no GitHub (gh); PR padrão: o da branch atual',
+    ['qg babysit', 'qg babysit 7', 'qg babysit --json'],
+  ],
   status: [
     'Cobertura, code scanning e Dependabot do repo no GitHub.',
     'lê o GitHub (gh)',
@@ -375,9 +464,23 @@ const DETAILS = {
     ['qg fleet', 'qg fleet open   # reabre o HTML sem consultar o GitHub'],
   ],
   init: [
-    'Instala ou atualiza o gate num projeto (modo company). Rode do checkout do gate, de dentro do projeto.',
+    'Instala ou atualiza o gate num projeto. company (padrão): só o gate, sem Sonar nem extras. personal: o antigo qg-init (workflows extras, .codex, Sonar com --sonar, setup.js do GitHub). Nenhum modo commita; scripts experimentais só com --with-experimental.',
     'grava scripts/, .quality-gate/, o workflow e o script "qg" do package.json',
-    ['node <checkout-do-gate>/scripts/qg.cjs init --branches dev,main'],
+    [
+      'node <checkout-do-gate>/scripts/qg.cjs init --branches dev,main',
+      'qg init --mode personal --sonar --skip-github',
+      'qg init --with-experimental   # inclui ai-evals-gate, ast-graph, boundary-gate, eval-sample',
+    ],
+  ],
+  fix: [
+    'Roda os linters e formatters do projeto em modo fix (local-validate --fix).',
+    'altera os arquivos do projeto',
+    ['qg fix'],
+  ],
+  hook: [
+    'Instala, remove ou mostra os hooks git do gate. status respeita core.hooksPath.',
+    'grava onde o git lê os hooks (core.hooksPath ou .git/hooks): pre-push, pre-commit',
+    ['qg hook status', 'qg hook install', 'qg hook install --hook pre-commit', 'qg hook uninstall'],
   ],
 };
 
@@ -410,13 +513,14 @@ function distance(a, b) {
 
 function suggest(name) {
   const best = Object.keys(COMMANDS)
-    .map((command) => [command, distance(name, command)])
-    .sort((x, y) => x[1] - y[1])[0];
-  return best && best[1] <= 2 ? best[0] : null;
+    .map((command) => ({ command, cost: distance(name, command) }))
+    .sort((x, y) => x.cost - y.cost)[0];
+  return best && best.cost <= 2 ? best.command : null;
 }
 
 // Decide o que fazer sem executar nada: { code, out } ou { run: {script, args} }.
-function resolve(argv, root, cwd = process.cwd()) {
+// exec(cwd, cmd, args): saída de git/gh ou null (testes injetam).
+function resolve(argv, root, cwd = process.cwd(), exec = git) {
   const [name, ...rest] = argv;
   if ((name === 'help' || name === '--help' || name === '-h') && rest[0]) {
     if (DETAILS[rest[0]]) return { code: 0, out: renderCommandHelp(palette(false), rest[0]) };
@@ -435,7 +539,8 @@ function resolve(argv, root, cwd = process.cwd()) {
         : `comando desconhecido: ${name}\n\n${HELP}`,
     };
   }
-  const defaults = typeof cmd.args === 'function' ? cmd.args(cwd, rest) : cmd.args;
+  const defaults = typeof cmd.args === 'function' ? cmd.args(cwd, rest, exec) : cmd.args;
+  if (!Array.isArray(defaults)) return defaults;
   return { run: { script: path.join(root, 'scripts', cmd.script), args: [...defaults, ...rest] } };
 }
 
@@ -536,6 +641,10 @@ function clear(stdout) {
 }
 
 // deps (testes): nextKey() devolve a próxima tecla, run(argv) roda um comando, info e root fixos.
+/**
+ * @param {{ stdin: any, stdout: any }} [io]
+ * @param {Record<string, any>} [deps]
+ */
 async function runMenu(io = process, deps = {}) {
   const { stdin, stdout } = io;
   const c = palette(colorEnabled(stdout));

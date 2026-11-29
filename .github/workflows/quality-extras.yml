@@ -1,4 +1,4 @@
-# Verificações extras do quality gate: duplicação de código e artefato do dashboard.
+# Verificações extras do quality gate: duplicação, código novo, mutação incremental e dashboard.
 name: Quality Extras
 
 on:
@@ -66,16 +66,16 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ───────────────────────────────────────────────────────────────────────────
-  # Achados de lint só nas linhas adicionadas pelo PR (advisory): dívida antiga não aparece aqui.
-  # scripts/new-code-findings.cjs lista os achados no $GITHUB_STEP_SUMMARY. continue-on-error mantém
-  # o job verde mesmo com achados; não é required check.
+  # Achados no código novo: lint (eslint) e duplicação (jscpd) só nas linhas adicionadas pelo PR.
+  # O modo vem de .quality-gate/policy.json -> ci.newCodeFindings: "advisory" (padrão, sai com 0 e só
+  # lista) ou "block" (sai com 1 se houver achado novo). Sem continue-on-error: o exit code dos scripts
+  # decide. Não é required check.
   # ───────────────────────────────────────────────────────────────────────────
   new-code-findings:
-    name: Achados de lint no código novo (advisory)
+    name: Achados no código novo (lint e duplicação)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -89,14 +89,85 @@ jobs:
       - name: Instalação determinística
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Achados de lint no código novo (advisory)
+      # O pipe para o tee perderia o exit code: a saída vai para arquivo e o status é devolvido no fim.
+      - name: Lint no código novo
         run: |
-          set -o pipefail
-          {
-            echo '```text'
-            node scripts/new-code-findings.cjs --base origin/main
-            echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          set +e
+          node scripts/new-code-findings.cjs --base origin/main > "$RUNNER_TEMP/new-code-lint.txt" 2>&1
+          status=$?
+          { echo '```text'; cat "$RUNNER_TEMP/new-code-lint.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Duplicação no código novo
+        if: success() || failure()
+        run: |
+          set +e
+          node scripts/new-code-duplication.cjs --base origin/main > "$RUNNER_TEMP/new-code-dup.txt" 2>&1
+          status=$?
+          { echo '```text'; cat "$RUNNER_TEMP/new-code-dup.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Mutação incremental (Stryker, advisory): no PR, só os arquivos do piloto (mutate da
+  # stryker.pilot.config.mjs) alterados; no push na main, o piloto inteiro, renovando o cache que os
+  # PRs restauram. O estado incremental (incrementalFile) fica em .quality-gate/reports/ (ignorado).
+  # ───────────────────────────────────────────────────────────────────────────
+  mutation:
+    name: Mutação incremental (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Arquivos do piloto alterados
+        id: changed
+        run: |
+          pilot=$(node --input-type=module -e "const c = (await import('./stryker.pilot.config.mjs')).default; console.log(c.mutate.join(' '))")
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            { echo "run=true"; echo "mutate="; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # shellcheck disable=SC2086 # pilot é uma lista de caminhos sem espaço
+          mutate=$(git diff --name-only --diff-filter=ACMR origin/main...HEAD -- $pilot | paste -sd, -)
+          echo "mutate=$mutate" >> "$GITHUB_OUTPUT"
+          if [ -n "$mutate" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nenhum arquivo do piloto de mutação alterado: Stryker não roda." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Instalação determinística
+        if: steps.changed.outputs.run == 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Cache do estado incremental do Stryker
+        if: steps.changed.outputs.run == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .quality-gate/reports/stryker-incremental.json
+          key: stryker-incremental-${{ github.ref }}-${{ github.sha }}
+          restore-keys: |
+            stryker-incremental-${{ github.ref }}-
+            stryker-incremental-refs/heads/main-
+
+      - name: Stryker incremental (advisory)
+        if: steps.changed.outputs.run == 'true'
+        env:
+          MUTATE: ${{ steps.changed.outputs.mutate }}
+        run: |
+          if [ -n "$MUTATE" ]; then
+            npx --no-install stryker run stryker.pilot.config.mjs --mutate "$MUTATE"
+          else
+            npx --no-install stryker run stryker.pilot.config.mjs
+          fi
 
   # ───────────────────────────────────────────────────────────────────────────
   # Dashboard como artefato: HTML estático gerado por scripts/dashboard-publish.cjs.

@@ -27,7 +27,8 @@ const LANG_BY_EXT = {
 /**
  * Carrega oxc-parser. Tenta primeiro a partir de basedir (repo alvo), depois a partir
  * deste pacote. Nunca lança.
- * @returns {{ parser: object|null, version: string|null, error: string|null }}
+ * @param {{ basedir?: string }} [options]
+ * @returns {{ parser: any, version: string|null, error: string|null }}
  */
 function loadOxcParser({ basedir } = {}) {
   const loaders = [];
@@ -242,8 +243,8 @@ function walkTree(program, lineOf) {
 /**
  * Analisa um arquivo. Nunca lança: erro de parse vira { ok: false, error }.
  * @param {string} source
- * @param {{ filename?: string, parser: { parseSync: Function } }} options
- * @returns {{ ok: boolean, error: string|null, exports: object[], imports: object[], calls: object[] }}
+ * @param {{ filename?: string, parser?: { parseSync: Function } }} [options]
+ * @returns {{ ok: boolean, error: string|null, exports: any[], imports: any[], calls: any[], cjs?: { names: any, opaque: any } }}
  */
 function analyzeSource(source, { filename = 'input.js', parser } = {}) {
   if (!parser || typeof parser.parseSync !== 'function') {

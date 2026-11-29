@@ -29,6 +29,7 @@ const {
   truncate,
   uiWidth,
 } = require('./lib/console-ui.cjs');
+const { collectQueue, queueMessage } = require('./lib/queue-alert.cjs');
 
 const REFRESH_MS = 5000;
 
@@ -124,7 +125,12 @@ function collectState(root) {
   const tokenEnv = process.env.GITHUB_TOKEN || process.env.GH_TOKEN ? 'sim' : 'nao';
   const base = baseBranch(root);
   const checks = collectChecks(root, remote, sh, base);
-  return { branch, base, remote, tokenEnv, ...collectLocal(root), checks, now: new Date() };
+  const now = new Date();
+  // Run parado na fila da base ou desta branch: runner offline?
+  const queue = collectQueue(parseRepoSlug(remote), (args) => sh('gh', args, root), now, {
+    branches: [base, branch],
+  });
+  return { branch, base, remote, tokenEnv, ...collectLocal(root), checks, queue, now };
 }
 
 function formatAge(date) {
@@ -205,6 +211,11 @@ function checksLines(c, checks, base, width) {
   return lines;
 }
 
+function queueLines(c, queue) {
+  if (!queue) return [];
+  return [`   ${c.yellow('⏸')} ${queue.workflow} · ${queue.branch}  ${c.yellow(queueMessage(queue))}`];
+}
+
 const MERGE = {
   ready: ['green', 'pronto para merge'],
   ready_with_advisory: ['yellow', 'pronto, com avisos'],
@@ -277,6 +288,7 @@ function render(root, state, c = palette(false), width = 60) {
     ...ratchetLines(c, state.ratchet, width),
     '',
     ...checksLines(c, state.checks, base, width),
+    ...queueLines(c, state.queue),
     '',
     ...snapshotLines(c, state.snapshot, state.snapshotAge, width),
     '',

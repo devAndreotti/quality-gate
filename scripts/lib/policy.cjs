@@ -134,6 +134,10 @@ function validatePolicy(policy) {
     }
   }
 
+  if (policy?.secretScan?.entropy != null && typeof policy.secretScan.entropy !== 'boolean') {
+    errors.push('secretScan.entropy precisa ser boolean');
+  }
+
   return errors;
 }
 

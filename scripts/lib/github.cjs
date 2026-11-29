@@ -1,8 +1,17 @@
 const childProcess = require('node:child_process');
 
+// QG_GH=<caminho> troca o binário do gh; um .js/.cjs/.mjs roda com o Node atual (no Windows o
+// execFileSync não executa script sem extensão, então os testes usam um gh falso em Node).
+function ghInvocation(file, args, env = process.env) {
+  if (file !== 'gh' || !env.QG_GH) return { file, args };
+  if (/\.[cm]?js$/.test(env.QG_GH)) return { file: process.execPath, args: [env.QG_GH, ...args] };
+  return { file: env.QG_GH, args };
+}
+
 function runGhText(args, options = {}) {
   const maxBuffer = options.maxBuffer || 30 * 1024 * 1024;
-  return childProcess.execFileSync('gh', args, { encoding: 'utf8', maxBuffer }); // NOSONAR
+  const call = ghInvocation('gh', args);
+  return childProcess.execFileSync(call.file, call.args, { encoding: 'utf8', maxBuffer }); // NOSONAR
 }
 
 function runGhJson(args, options = {}) {
@@ -28,6 +37,7 @@ function repoFromRemoteUrl(remote) {
   }
 }
 
+/** @param {Function} [execFileSync] */
 function detectRepoFromGit(cwd = process.cwd(), execFileSync = childProcess.execFileSync) {
   try {
     const remote = execFileSync('git', ['remote', 'get-url', 'origin'], {
@@ -57,6 +67,7 @@ function splitRepo(repo) {
 
 module.exports = {
   detectRepoFromGit,
+  ghInvocation,
   repoFromRemoteUrl,
   resolveRepo,
   runGhJson,

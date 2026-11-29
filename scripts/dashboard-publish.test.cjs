@@ -118,3 +118,21 @@ test('renderCards colors ratchet, CI and PR by their state', () => {
   assert.match(empty, /nenhum check na base/);
   assert.match(empty, /sem snapshot/);
 });
+
+test('renderChecks adds a chip for a run stuck in the queue, linking to the run', () => {
+  const { renderChecks } = require('./dashboard-publish.cjs');
+  const queue = {
+    minutes: 90,
+    workflow: 'CI',
+    branch: 'main',
+    selfHosted: false,
+    url: 'https://github.com/o/r/actions/runs/1',
+  };
+  const html = renderChecks({ sha: 'abc1234', checks: [], counts: {} }, 'main', queue);
+  assert.match(
+    html,
+    /<a class="chip warn" href="https:\/\/github.com\/o\/r\/actions\/runs\/1">na fila há 1 h — runner offline\?<\/a> CI · main/,
+  );
+  assert.match(renderChecks({ error: 'gh indisponível' }, 'main', queue), /na fila há 1 h/);
+  assert.doesNotMatch(renderChecks({ sha: 'a', checks: [], counts: {} }, 'main'), /na fila/);
+});

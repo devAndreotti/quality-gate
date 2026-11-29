@@ -5,13 +5,19 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { renderTable } = require('./lib/console-ui.cjs');
+const { buildSarif, writeSarif } = require('./lib/sarif.cjs');
 
 function parseArgs(argv) {
+  const sarifAt = argv.indexOf('--sarif');
+  const sarifEq = argv.find((arg) => arg.startsWith('--sarif='));
+  const positional = argv.filter((arg, i) => !arg.startsWith('--') && !(sarifAt >= 0 && i === sarifAt + 1));
   return {
-    command: argv.find((arg) => !arg.startsWith('--')) || 'check',
+    command: positional[0] || 'check',
     dryRun: argv.includes('--dry-run'),
     json: argv.includes('--json'),
+    sarif: sarifEq ? sarifEq.slice('--sarif='.length) : sarifAt >= 0 ? argv[sarifAt + 1] : undefined,
   };
 }
 
@@ -149,10 +155,12 @@ function collectFileSizes(root, maxFileLines = 300) {
 function collectAll(root) {
   const coverage = collectCoverage(root) || collectPythonCoverage(root);
   if (!coverage) {
-    const missing = new Error(
-      'coverage nao encontrado. Rode node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info scripts/*.test.cjs ou uv run pytest --cov=src --cov-report=json:../coverage/coverage.json',
+    const missing = Object.assign(
+      new Error(
+        'coverage nao encontrado. Rode node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info scripts/*.test.cjs ou uv run pytest --cov=src --cov-report=json:../coverage/coverage.json',
+      ),
+      { code: 'COVERAGE_MISSING' },
     );
-    missing.code = 'COVERAGE_MISSING';
     throw missing;
   }
   return {
@@ -374,6 +382,24 @@ function renderWorkflowAnnotations(failures = []) {
   }
 }
 
+// SARIF do ratchet (qg-ratchet): um result por métrica regredida. As métricas são do projeto
+// inteiro, então o local é o baseline versionado (o code scanning exige um arquivo).
+function ratchetSarif(failures = []) {
+  const groups = [...new Set(failures.map((f) => f.group))];
+  return buildSarif({
+    tool: 'qg-ratchet',
+    rules: groups.map((group) => ({ id: `ratchet/${group}`, name: `Ratchet: ${group} regrediu` })),
+    results: failures.map((f) => ({
+      ruleId: `ratchet/${f.group}`,
+      level: 'error',
+      message: f.message || `${f.group} ${f.metric}: baseline ${f.baseline}, atual ${f.current}`,
+      uri: 'scripts/baseline.json',
+      startLine: 1,
+      fingerprint: crypto.createHash('sha256').update(`${f.group}\0${f.metric}`).digest('hex').slice(0, 32),
+    })),
+  });
+}
+
 function printReport(result) {
   console.log('\nQuality Gate — Ratchet\n');
   if ((result.rows || []).length > 0) {
@@ -413,6 +439,7 @@ function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   try {
     const result = runQualityGate({ command: args.command, dryRun: args.dryRun });
+    if (args.sarif && result.command === 'check') writeSarif(args.sarif, ratchetSarif(result.failures));
     if (args.json) console.log(JSON.stringify(result, null, 2));
     else printReport(result);
     process.exitCode = result.status === 'failed' && args.command === 'check' ? 1 : 0;
@@ -433,5 +460,6 @@ module.exports = {
   filterGitStatusEntries,
   isPathAllowedByPattern,
   parseArgs,
+  ratchetSarif,
   runQualityGate,
 };

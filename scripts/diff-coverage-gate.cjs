@@ -41,6 +41,7 @@ function parseArgs(argv = process.argv.slice(2)) {
   return args;
 }
 
+/** @returns {Record<string, any>} */
 function runDiffCoverageGate(options = {}) {
   const root = path.resolve(options.root || process.cwd());
   const policyPath = options.policyPath || path.join(root, '.quality-gate', 'policy.json');

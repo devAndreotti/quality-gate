@@ -51,7 +51,8 @@ test('resolve maps every command to its script and default arguments, passing ex
   assert.deepEqual(resolve(['coverage'], ROOT).run.args, ['check']);
   assert.deepEqual(resolve(['coverage', 'update'], ROOT).run.args, ['update']);
   for (const name of Object.keys(COMMANDS)) {
-    assert.ok(fs.existsSync(resolve([name], ROOT).run.script), `script de ${name} existe`);
+    const argv = name === 'babysit' ? [name, '7'] : [name];
+    assert.ok(fs.existsSync(resolve(argv, ROOT).run.script), `script de ${name} existe`);
   }
 });
 
@@ -180,6 +181,7 @@ test('runMenu navigates, runs the chosen command, shows help and quits with the 
 
 test('readKey toggles raw mode around a single keypress', async () => {
   const { EventEmitter } = require('node:events');
+  /** @type {any} */
   const stdin = new EventEmitter();
   const modes = [];
   stdin.setRawMode = (on) => modes.push(on);
@@ -239,4 +241,59 @@ test('locate prefers the project copy, warns when stale, blocks without the gate
     locate('coverage', ROOT, ROOT, () => ROOT, {}),
     {},
   );
+});
+
+test('qg babysit runs one diagnosis cycle for the branch PR, a given PR, and refuses without a PR', () => {
+  const calls = [];
+  const withPr = (cwd, cmd, args) => {
+    calls.push([cmd, ...args].join(' '));
+    return '7';
+  };
+  const r = resolve(['babysit', '--json'], ROOT, os.tmpdir(), withPr);
+  assert.equal(path.basename(r.run.script), 'babysit-loop.cjs');
+  assert.deepEqual(r.run.args, ['--pr', '7', '--once', '--json']);
+  assert.match(calls[0], /^gh pr view/);
+  const never = () => assert.fail('não consulta o gh');
+  assert.deepEqual(resolve(['babysit', '12'], ROOT, os.tmpdir(), never).run.args, ['--once', '12']);
+  assert.deepEqual(resolve(['babysit', '--pr', '5'], ROOT, os.tmpdir(), never).run.args, [
+    '--once',
+    '--pr',
+    '5',
+  ]);
+  const none = resolve(['babysit'], ROOT, os.tmpdir(), () => null);
+  assert.equal(none.code, 2);
+  assert.match(none.out, /esta branch não tem PR; passe o número/);
+});
+
+test('qg babysit is in the menu and its help says the continuous loop belongs to the agent', () => {
+  const item = MENU_ITEMS.find((entry) => entry.name === 'babysit');
+  assert.equal(item.key, 'b');
+  const help = resolve(['help', 'babysit'], ROOT).out;
+  assert.match(help, /skill babysit-pr/);
+  assert.match(help, /um ciclo/);
+  assert.match(help, /qg babysit 7/);
+});
+
+test('qg newcode e qg newdup resolvem o script certo e injetam --base origin/<base> quando ausente', () => {
+  for (const [name, script] of [
+    ['newcode', 'new-code-findings.cjs'],
+    ['newdup', 'new-code-duplication.cjs'],
+  ]) {
+    const run = resolve([name, '--json'], ROOT).run;
+    assert.equal(path.basename(run.script), script);
+    assert.equal(run.args[0], '--base');
+    assert.match(run.args[1], /^origin\//);
+    assert.deepEqual(resolve([name, '--base', 'origin/dev'], ROOT).run.args, ['--base', 'origin/dev']);
+    assert.match(resolve(['help', name], ROOT).out, new RegExp(`qg ${name} --strict`));
+  }
+});
+
+test('qg fix e qg hook resolvem para local-validate --fix e hook.cjs', () => {
+  assert.deepEqual(resolve(['fix'], ROOT).run.args, ['--fix']);
+  const hook = resolve(['hook', 'status'], ROOT).run;
+  assert.match(hook.script, /hook\.cjs$/);
+  assert.deepEqual(hook.args, ['status']);
+  assert.match(resolve(['help', 'pr'], ROOT).out, /qg pr --staged/);
+  assert.match(resolve(['help', 'init'], ROOT).out, /--mode personal/);
+  assert.ok(!MENU_ITEMS.some((item) => item.name === 'hook'));
 });

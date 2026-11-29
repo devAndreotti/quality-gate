@@ -3,8 +3,10 @@
  * secret-scan.cjs — verificador estatico nativo de credenciais e segredos.
  */
 const childProcess = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { buildSarif, writeSarif } = require('./lib/sarif.cjs');
 
 const SECRET_PATTERNS = [
   { id: 'openai_key', name: 'OpenAI API Key', regex: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_\-]{20,}\b/g },
@@ -48,6 +50,34 @@ const PLACEHOLDER_PATTERN = /(?:YOUR_|DUMMY|EXAMPLE|TEST_|FAKE|XXXXX|<token>|\b0
 const PROVIDER_PREFIX = /^(?:sk|rk)_(?:live|test)_/;
 // SS-5: marcador só vale como comentário no fim da linha (não dentro de string literal).
 const SUPPRESS_PATTERN = /(?:\/\/|#|\/\*)\s*(?:nosecret|NOSONAR)\b\s*(?:\*\/)?\s*$/;
+// qg:allow [motivo]: mesmo cuidado do SS-5; motivo sem aspas, então "... // qg:allow" dentro de string não vale.
+const ALLOW_PATTERN = /(?:\/\/|#|\/\*|<!--)\s*qg:allow\b[^"'`]*$/;
+// Entropia: atribuição a nome suspeito com valor entre aspas (ideia do gitleaks, implementação própria).
+const ENTROPY_ASSIGNMENT =
+  /[\w.-]*(?:secret|token|key|password|passwd|pwd|senha)[\w.-]*["']?\s*[:=]\s*["'`]([A-Za-z0-9+/=_-]{20,200})["'`]/gi;
+const ENTROPY_MIN_BITS = 4.0;
+const ENTROPY_MAX_LINE = 1000;
+const BASE64_TOKEN = /[A-Za-z0-9+/]{24,}={0,2}/g;
+const NOT_SECRET_VALUE = [
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, // UUID
+  /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$/i, // md5, sha1/commit, sha256
+  /^sha(?:1|256|384|512)-/, // integrity de lockfile
+];
+const LOCKFILES = new Set([
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lock',
+  'Cargo.lock',
+  'poetry.lock',
+  'uv.lock',
+  'Pipfile.lock',
+  'composer.lock',
+  'Gemfile.lock',
+  'go.sum',
+]);
+const BASELINE_FILE = path.join('.quality-gate', 'secrets-baseline.json');
 // SS-4: arquivos acima deste limite são pulados e registrados como skipped.
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 // --history: teto da lista de achados no resultado (o total continua exato) e de linhas impressas.
@@ -73,35 +103,92 @@ function isPlaceholder(value) {
   return PLACEHOLDER_PATTERN.test(value);
 }
 
+function shannonEntropy(value) {
+  const counts = new Map();
+  for (const ch of value) counts.set(ch, (counts.get(ch) || 0) + 1);
+  let bits = 0;
+  for (const n of counts.values()) bits -= (n / value.length) * Math.log2(n / value.length);
+  return bits;
+}
+
+// Hash da linha normalizada: entra na impressão digital sem carregar o texto (nem o segredo).
+function hashLine(line) {
+  return crypto.createHash('sha256').update(line.trim().replace(/\s+/g, ' ')).digest('hex');
+}
+
+function matchKnownPatterns(text) {
+  const matches = [];
+  for (const pattern of SECRET_PATTERNS) {
+    pattern.regex.lastIndex = 0;
+    let match;
+    while ((match = pattern.regex.exec(text)) !== null) {
+      if (isPlaceholder(match[0].replace(PROVIDER_PREFIX, ''))) continue;
+      matches.push({ pattern, index: match.index, end: match.index + match[0].length });
+    }
+  }
+  return matches;
+}
+
+function isHighEntropyValue(value) {
+  if (NOT_SECRET_VALUE.some((re) => re.test(value)) || isPlaceholder(value)) return false;
+  return /[A-Za-z]/.test(value) && /\d/.test(value) && shannonEntropy(value) >= ENTROPY_MIN_BITS;
+}
+
+// US4: achados advisory. Pula o trecho que já casou com uma regra conhecida.
+function scanEntropyAndBase64(line, known) {
+  const found = [];
+  const overlaps = (start, end) => known.some((k) => start < k.end && end > k.index);
+  let match;
+  ENTROPY_ASSIGNMENT.lastIndex = 0;
+  while ((match = ENTROPY_ASSIGNMENT.exec(line)) !== null) {
+    const value = match[1];
+    const start = match.index + match[0].lastIndexOf(value);
+    if (overlaps(start, start + value.length) || !isHighEntropyValue(value)) continue;
+    found.push({ id: 'high-entropy', name: 'Alta entropia', column: start + 1 });
+  }
+  BASE64_TOKEN.lastIndex = 0;
+  while ((match = BASE64_TOKEN.exec(line)) !== null) {
+    if (overlaps(match.index, match.index + match[0].length)) continue;
+    const decoded = Buffer.from(match[0], 'base64').toString('latin1');
+    if (!/^[\x20-\x7e]+$/.test(decoded)) continue;
+    for (const hit of matchKnownPatterns(decoded)) {
+      found.push({ id: hit.pattern.id, name: hit.pattern.name, column: match.index + 1, encoding: 'base64' });
+    }
+  }
+  return found;
+}
+
+// options.file: caminho (lockfile não passa pela entropia); options.entropy === false desliga entropia e base64.
 function scanText(text, options = {}) {
   const findings = [];
   const lines = String(text || '').split(/\r?\n/);
+  const entropyOn =
+    options.entropy !== false && !(options.file && LOCKFILES.has(path.basename(String(options.file))));
 
   for (let lineNum = 1; lineNum <= lines.length; lineNum++) {
     const line = lines[lineNum - 1];
-    if (SUPPRESS_PATTERN.test(line)) continue;
+    if (SUPPRESS_PATTERN.test(line) || ALLOW_PATTERN.test(line)) continue;
 
-    for (const pattern of SECRET_PATTERNS) {
-      pattern.regex.lastIndex = 0;
-      let match;
-      while ((match = pattern.regex.exec(line)) !== null) {
-        const matchedValue = match[0];
-        if (isPlaceholder(matchedValue.replace(PROVIDER_PREFIX, ''))) continue;
-        findings.push({
-          id: pattern.id,
-          name: pattern.name,
-          line: lineNum,
-          column: match.index + 1,
-          preview: '[valor oculto]', // SS-7: nunca expõe caracteres do segredo
-        });
-      }
+    const known = matchKnownPatterns(line);
+    const lineFindings = known.map((k) => ({
+      id: k.pattern.id,
+      name: k.pattern.name,
+      column: k.index + 1,
+      severity: 'error',
+    }));
+    if (entropyOn && line.length <= ENTROPY_MAX_LINE) {
+      for (const f of scanEntropyAndBase64(line, known)) lineFindings.push({ ...f, severity: 'warning' });
     }
+    if (lineFindings.length === 0) continue;
+    const lineHash = hashLine(line);
+    // SS-7: preview nunca expõe caracteres do segredo.
+    for (const f of lineFindings) findings.push({ ...f, line: lineNum, preview: '[valor oculto]', lineHash });
   }
 
   return findings;
 }
 
-function scanFile(filePath, skipped = null) {
+function scanFile(filePath, skipped = null, scanOptions = {}) {
   if (!fs.existsSync(filePath)) return [];
   const stat = fs.statSync(filePath);
   if (stat.size > MAX_FILE_BYTES) {
@@ -111,7 +198,7 @@ function scanFile(filePath, skipped = null) {
   }
   try {
     const content = fs.readFileSync(filePath, 'utf8');
-    const findings = scanText(content);
+    const findings = scanText(content, { file: filePath, entropy: scanOptions.entropy });
     return findings.map((f) => ({ ...f, file: filePath }));
   } catch {
     return []; // ignora binarios
@@ -127,7 +214,7 @@ function scanDirectory(dir = process.cwd(), results = [], options = {}) {
       scanDirectory(fullPath, results, options);
     } else {
       if (shouldIgnore(fullPath, ignorePatterns)) continue;
-      const findings = scanFile(fullPath, options.skipped);
+      const findings = scanFile(fullPath, options.skipped, options);
       results.push(...findings);
     }
   }
@@ -172,7 +259,7 @@ function headerPath(raw) {
   return unquoted.startsWith('b/') ? unquoted.slice(2) : unquoted;
 }
 
-function scanUnifiedDiff(diff, ignorePatterns = []) {
+function scanUnifiedDiff(diff, ignorePatterns = [], scanOptions = {}) {
   const findings = [];
   let currentFile = null;
   let currentLine = 0;
@@ -209,7 +296,7 @@ function scanUnifiedDiff(diff, ignorePatterns = []) {
     }
     if (line.startsWith('+')) {
       const text = line.slice(1);
-      const lineFindings = scanText(text);
+      const lineFindings = scanText(text, { file: currentFile, entropy: scanOptions.entropy });
       for (const f of lineFindings) {
         findings.push({
           ...f,
@@ -237,12 +324,12 @@ function scanGitDiff(cwd = process.cwd(), execFileSync = childProcess.execFileSy
     });
 
   const staged = runGit(['diff', '--cached', '--no-color', '--no-ext-diff']);
-  const findings = scanUnifiedDiff(staged, ignorePatterns);
+  const findings = scanUnifiedDiff(staged, ignorePatterns, options);
 
   const untracked = runGit(['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean);
   for (const relPath of untracked) {
     if (shouldIgnore(relPath, ignorePatterns)) continue;
-    const fileFindings = scanFile(path.join(cwd, relPath), options.skipped);
+    const fileFindings = scanFile(path.join(cwd, relPath), options.skipped, options);
     for (const f of fileFindings) findings.push({ ...f, file: relPath });
   }
   return findings;
@@ -284,7 +371,7 @@ function scanGitHistory(cwd = process.cwd(), execFileSync = childProcess.execFil
       maxBuffer: HISTORY_MAX_BUFFER,
     },
   );
-  return scanUnifiedDiff(log, options.ignore || []);
+  return scanUnifiedDiff(log, options.ignore || [], options);
 }
 
 // Allowlist do histórico: exceções EXATAS (commit + arquivo + linha + regra), porque o histórico é imutável.
@@ -330,11 +417,83 @@ function applyHistoryAllowlist(findings, allowlist) {
   return { findings: kept, allowed, unusedAllowed };
 }
 
+// Baseline (US1): achados aceitos por impressão digital. A impressão é
+// sha256(versão, regra, arquivo relativo, hash da linha normalizada): sem número de linha
+// (mover a linha não reabre o achado) e sem o valor em claro.
+function relativeFile(root, file) {
+  file = String(file || '');
+  const rel = path.isAbsolute(file) ? path.relative(root, file) : file;
+  return rel.replace(/\\/g, '/');
+}
+
+function fingerprintOf(finding, root) {
+  return crypto
+    .createHash('sha256')
+    .update(['qg-secret/v1', finding.id, relativeFile(root, finding.file), finding.lineHash].join('\0'))
+    .digest('hex')
+    .slice(0, 32);
+}
+
+function loadBaseline(baselinePath) {
+  if (!fs.existsSync(baselinePath)) return null;
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+  } catch (err) {
+    throw new Error(`baseline de segredos invalido (${baselinePath}): ${err.message}`);
+  }
+  const valid =
+    data &&
+    data.version === 1 &&
+    Array.isArray(data.findings) &&
+    data.findings.every((e) => e && /^[0-9a-f]{32}$/.test(e.fingerprint || ''));
+  if (!valid) {
+    throw new Error(
+      `baseline de segredos invalido (${baselinePath}): esperado { version: 1, findings: [{ fingerprint, id, file }] }`,
+    );
+  }
+  return data.findings;
+}
+
+function writeBaseline(baselinePath, findings) {
+  // ponytail: conjunto de impressões; a mesma linha duplicada no mesmo arquivo conta como um achado.
+  const byFp = new Map(
+    findings.map((f) => [f.fingerprint, { fingerprint: f.fingerprint, id: f.id, file: f.relFile }]),
+  );
+  const entries = [...byFp.values()].sort((a, b) => a.file.localeCompare(b.file) || a.id.localeCompare(b.id));
+  fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
+  fs.writeFileSync(baselinePath, `${JSON.stringify({ version: 1, findings: entries }, null, 2)}\n`);
+  return entries.length;
+}
+
+function sarifFor(findings) {
+  const rules = new Map();
+  for (const f of findings) rules.set(f.id, { id: f.id, name: f.name });
+  return buildSarif({
+    tool: 'qg-secrets',
+    rules: [...rules.values()],
+    results: findings.map((f) => ({
+      ruleId: f.id,
+      level: f.severity === 'warning' ? 'warning' : 'error',
+      message: `${f.name}${f.encoding ? ' (base64)' : ''}: ${f.preview}`,
+      uri: f.relFile,
+      startLine: f.line,
+      startColumn: f.column,
+      fingerprint: f.fingerprint,
+    })),
+  });
+}
+
 function parseArgs(argv = process.argv.slice(2)) {
   const args = { mode: 'all', root: process.cwd(), json: false, ignore: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--diff') args.mode = 'diff';
+    if (arg === '--update-baseline') args.updateBaseline = true;
+    else if (arg === '--baseline') args.baselinePath = argv[++i];
+    else if (arg.startsWith('--baseline=')) args.baselinePath = arg.slice('--baseline='.length);
+    else if (arg === '--sarif') args.sarif = argv[++i];
+    else if (arg.startsWith('--sarif=')) args.sarif = arg.slice('--sarif='.length);
+    else if (arg === '--diff') args.mode = 'diff';
     else if (arg === '--all') args.mode = 'all';
     else if (arg === '--history') args.mode = 'history';
     else if (arg === '--json') args.json = true;
@@ -351,11 +510,17 @@ function runSecretScan(options = {}) {
   const root = path.resolve(options.root || process.cwd());
   const mode = options.mode || 'all';
   const skipped = [];
-  const scanOptions = { ...options, skipped };
+  const scanOptions = { ...options, skipped, entropy: options.entropy ?? readEntropyPolicy(root) };
+  const baselinePath = path.resolve(root, options.baselinePath || BASELINE_FILE);
   let findings;
   let allowed = [];
   let unusedAllowed = [];
+  let baseline = null;
   try {
+    if (options.updateBaseline && mode !== 'all') {
+      throw new Error('--update-baseline so funciona com --all (o baseline cobre a arvore inteira)');
+    }
+    if (!options.updateBaseline) baseline = loadBaseline(baselinePath);
     const execFileSync = options.execFileSync || childProcess.execFileSync;
     if (mode === 'diff') findings = scanGitDiff(root, execFileSync, scanOptions);
     else if (mode === 'history') {
@@ -382,8 +547,36 @@ function runSecretScan(options = {}) {
       error: message,
     };
   }
+  for (const f of findings) {
+    f.relFile = relativeFile(root, f.file);
+    f.fingerprint = fingerprintOf(f, root);
+  }
+  if (options.updateBaseline) {
+    const baselineCount = writeBaseline(baselinePath, findings);
+    return {
+      status: 'baseline-updated',
+      mode,
+      root,
+      baselinePath,
+      baselineCount,
+      findingsCount: 0,
+      findings: [],
+      skippedCount: skipped.length,
+      skipped,
+    };
+  }
+  const accepted = new Set((baseline || []).map((e) => e.fingerprint));
+  const pending = findings.filter((f) => !accepted.has(f.fingerprint));
+  const seen = new Set(findings.map((f) => f.fingerprint));
+  // Obsoleto só no --all: --diff e --history veem uma fatia, não a árvore inteira.
+  const baselineObsolete = mode === 'all' ? (baseline || []).filter((e) => !seen.has(e.fingerprint)) : [];
+  const baselineAcceptedCount = findings.length - pending.length;
+  if (options.sarif) writeSarif(options.sarif, sarifFor(pending));
+  const warnings = pending.filter((f) => f.severity === 'warning');
+  findings = pending.filter((f) => f.severity !== 'warning');
   let status = 'passed';
   if (findings.length > 0) status = 'failed';
+  else if (warnings.length > 0) status = 'passed-with-warnings';
   else if (skipped.length > 0) status = 'passed-with-skips';
   // Limite de saída: o total é exato; a lista é cortada no histórico (JSON e texto).
   const findingsCount = findings.length;
@@ -396,12 +589,27 @@ function runSecretScan(options = {}) {
     findingsCount,
     findingsTruncated,
     findings,
+    warningsCount: warnings.length,
+    warnings: warnings.slice(0, HISTORY_MAX_FINDINGS),
+    baselineAcceptedCount,
+    baselineObsolete,
     allowedCount: allowed.length,
     allowed,
     unusedAllowed,
     skippedCount: skipped.length,
     skipped,
   };
+}
+
+// policy.secretScan.entropy === false desliga entropia e base64. Policy ilegível: deixa ligado
+// (quem valida a policy é o lib/policy.cjs, não o scanner).
+function readEntropyPolicy(root) {
+  try {
+    const policy = JSON.parse(fs.readFileSync(path.join(root, '.quality-gate', 'policy.json'), 'utf8'));
+    return policy?.secretScan?.entropy !== false;
+  } catch {
+    return true;
+  }
 }
 
 function main() {
@@ -412,9 +620,22 @@ function main() {
   } else {
     console.log(`\nSecret Scan (${result.mode}): ${result.status.toUpperCase()}`);
     if (result.status === 'error') console.log(`  erro: ${result.error}`);
+    if (result.status === 'baseline-updated') {
+      console.log(`  ✅ baseline gravado: ${result.baselineCount} achado(s) em ${result.baselinePath}`);
+    }
+    const where = (f) =>
+      `${f.file}:${f.line}${f.commit ? ` commit ${f.commit.slice(0, 12)}` : ''}${f.encoding ? ' (base64)' : ''}`;
     for (const f of result.findings.slice(0, TEXT_MAX_FINDINGS)) {
-      const where = f.commit ? ` commit ${f.commit.slice(0, 12)}` : '';
-      console.log(`  ❌ ${f.name} em ${f.file}:${f.line}${where} (${f.preview})`);
+      console.log(`  ❌ ${f.name} em ${where(f)} (${f.preview})`);
+    }
+    for (const f of (result.warnings || []).slice(0, TEXT_MAX_FINDINGS)) {
+      console.log(`  ⚠️  ${f.name} em ${where(f)} (${f.preview}, advisory)`);
+    }
+    if (result.baselineAcceptedCount) {
+      console.log(`  ℹ️  ${result.baselineAcceptedCount} aceito(s) pelo baseline`);
+    }
+    for (const e of result.baselineObsolete || []) {
+      console.log(`  ⚠️  obsoleto no baseline: ${e.file} ${e.id} (rode --all --update-baseline)`);
     }
     if (result.findingsCount > TEXT_MAX_FINDINGS) {
       console.log(
@@ -449,5 +670,7 @@ module.exports = {
   scanGitDiff,
   scanGitHistory,
   scanText,
+  scanUnifiedDiff,
+  shannonEntropy,
   shouldIgnore,
 };

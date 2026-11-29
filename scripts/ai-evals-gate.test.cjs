@@ -50,7 +50,7 @@ function startFakeProvider({ models = [], answers = {} } = {}) {
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
       resolve({
-        url: `http://127.0.0.1:${server.address().port}`,
+        url: `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`,
         calls,
         close: () => new Promise((done) => server.close(done)),
       });
@@ -69,7 +69,7 @@ function closedUrl() {
     server.on('connection', (socket) => socket.destroy());
     unreachableServers.push(server);
     server.listen(0, '127.0.0.1', () => {
-      resolve(`http://127.0.0.1:${server.address().port}`);
+      resolve(`http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`);
     });
   });
 }
@@ -88,7 +88,9 @@ function httpStatusOf(url) {
 function listenOn(server, port) {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve(server.address().port));
+    server.listen(port, '127.0.0.1', () =>
+      resolve(/** @type {import('node:net').AddressInfo} */ (server.address()).port),
+    );
   });
 }
 
@@ -108,6 +110,7 @@ test('closedUrl keeps its port reserved, so another listener cannot take it', as
 });
 
 // Monta um repo temporario com policy, dataset e (opcionalmente) baseline.
+/** @param {Record<string, any>} [options] */
 function makeRoot({
   aiEvals = { enabled: true, minScore: 0.85, blockOnFailure: true },
   cases,

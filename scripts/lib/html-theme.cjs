@@ -43,6 +43,7 @@ const path = require('node:path');
 function assertNotTracked(file, exec = childProcess.execFileSync) {
   let dir = path.dirname(path.resolve(file));
   while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  /** @type {import('node:child_process').ExecFileSyncOptions} */
   const options = { cwd: dir, stdio: 'ignore' };
   try {
     // git do PATH, comando fixo, como no resto do gate (lib/github.cjs); caminho absoluto depois de --.

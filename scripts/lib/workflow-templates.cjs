@@ -111,6 +111,7 @@ jobs:
   test:
     name: Tests & ratchet
     runs-on: ubuntu-latest
+${SARIF_PERMISSIONS.join('\n')}
     defaults:
       run:
         working-directory: ${workingDirectory}
@@ -132,7 +133,8 @@ jobs:
           uv run pytest --basetemp .pytest-tmp-qg --cov=src --cov-report=json:${coverageJson} --cov-report=xml:${coverageXml} --cov-report=term-missing
       - name: Ratchet
         working-directory: .
-        run: node scripts/quality-gate.js check
+        run: node scripts/quality-gate.js check --sarif .quality-gate/reports/ratchet.sarif
+${sarifUploadSteps('Upload SARIF do ratchet', '.quality-gate/reports/ratchet.sarif', 'qg-ratchet').join('\n')}
       - name: Upload coverage
         uses: actions/upload-artifact@v7
         if: always()
@@ -212,7 +214,29 @@ const ACTIONS = {
   downloadArtifact: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8',
   sonarScan: 'SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8',
   sonarGate: 'sonarsource/sonarqube-quality-gate-action@ad79b13d38cce47457fb4059994f2d79e1dc625a # master',
+  uploadSarif: 'github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3',
 };
+
+// Permissões do job que sobe SARIF para o code scanning.
+const SARIF_PERMISSIONS = [
+  '    permissions:',
+  '      contents: read',
+  '      actions: read',
+  '      security-events: write',
+];
+
+// Repo sem code scanning (ou PR de fork, token só leitura): o upload falha sem reprovar o job.
+function sarifUploadSteps(name, file, category) {
+  return [
+    `      - name: ${name}`,
+    `        if: always() && hashFiles('${file}') != ''`,
+    '        continue-on-error: true',
+    `        uses: ${ACTIONS.uploadSarif}`,
+    '        with:',
+    `          sarif_file: ${file}`,
+    `          category: ${category}`,
+  ];
+}
 
 const LOCKFILES = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lock', yarn1: 'yarn.lock' };
 
@@ -408,6 +432,7 @@ function nodeWorkflow(projectDir, options = {}) {
 
   const security = [
     ...job('security', 'Security audit', { workingDirectory }),
+    ...(opts.secretScan ? SARIF_PERMISSIONS : []),
     '    steps:',
     ...nodeSetupSteps(workingDirectory, opts),
     ...runStep('Vulnerabilidade crítica', cmd.auditLevel('critical')),
@@ -418,9 +443,13 @@ function nodeWorkflow(projectDir, options = {}) {
           [
             'node scripts/secret-scan.cjs --all',
             ...(opts.secretScanIgnore || []).map((p) => `--ignore ${p}`),
+            '--sarif .quality-gate/reports/secrets.sarif',
           ].join(' '),
           { workingDirectory: '.' },
         )
+      : []),
+    ...(opts.secretScan
+      ? sarifUploadSteps('Upload SARIF de segredos', '.quality-gate/reports/secrets.sarif', 'qg-secrets')
       : []),
   ];
 
@@ -433,11 +462,15 @@ function nodeWorkflow(projectDir, options = {}) {
 
   const testJob = [
     ...job('test', 'Tests & ratchet', { workingDirectory }),
+    ...SARIF_PERMISSIONS,
     '    steps:',
     ...nodeSetupSteps(workingDirectory, opts, { fetchDepth: true }),
     ...runStep('Node tests', cmd.test),
     ...runStep('Node build', cmd.build),
-    ...runStep('Ratchet', 'node scripts/quality-gate.js check', { workingDirectory: '.' }),
+    ...runStep('Ratchet', 'node scripts/quality-gate.js check --sarif .quality-gate/reports/ratchet.sarif', {
+      workingDirectory: '.',
+    }),
+    ...sarifUploadSteps('Upload SARIF do ratchet', '.quality-gate/reports/ratchet.sarif', 'qg-ratchet'),
     '      - name: Upload coverage',
     `        uses: ${ACTIONS.uploadArtifact}`,
     '        if: always()',

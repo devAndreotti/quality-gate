@@ -59,7 +59,7 @@ function startFakeProvider({ models = [], content = 'ok', delayMs = 0, status = 
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
       resolve({
-        url: `http://127.0.0.1:${server.address().port}`,
+        url: `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`,
         calls,
         close: () => new Promise((done) => server.close(done)),
       });
@@ -78,7 +78,7 @@ function closedUrl() {
     server.on('connection', (socket) => socket.destroy());
     unreachableServers.push(server);
     server.listen(0, '127.0.0.1', () => {
-      resolve(`http://127.0.0.1:${server.address().port}`);
+      resolve(`http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`);
     });
   });
 }
@@ -97,7 +97,9 @@ function httpStatusOf(url) {
 function listenOn(server, port) {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve(server.address().port));
+    server.listen(port, '127.0.0.1', () =>
+      resolve(/** @type {import('node:net').AddressInfo} */ (server.address()).port),
+    );
   });
 }
 
@@ -219,7 +221,10 @@ test('unreachable provider raises AiClientError with code unreachable', async ()
 test('non-2xx responses and invalid JSON map to specific error codes', async () => {
   const failing = await startFakeProvider({ status: 500 });
   try {
-    await assert.rejects(listModels({ id: 'f', baseUrl: failing.url }), (err) => err.code === 'http_status');
+    await assert.rejects(
+      listModels({ id: 'f', baseUrl: failing.url }),
+      (/** @type {any} */ err) => err.code === 'http_status',
+    );
   } finally {
     await failing.close();
   }
@@ -228,7 +233,7 @@ test('non-2xx responses and invalid JSON map to specific error codes', async () 
     // /v1/models responde JSON sem campo data: invalid_response
     await assert.rejects(
       listModels({ id: 'f', baseUrl: fake.url }),
-      (err) => err.code === 'invalid_response',
+      (/** @type {any} */ err) => err.code === 'invalid_response',
     );
   } finally {
     await fake.close();
@@ -240,7 +245,7 @@ test('requests time out with code timeout', async () => {
   try {
     await assert.rejects(
       listModels({ id: 'slow', baseUrl: slow.url }, { timeoutMs: 50 }),
-      (err) => err.code === 'timeout',
+      (/** @type {any} */ err) => err.code === 'timeout',
     );
   } finally {
     await slow.close();

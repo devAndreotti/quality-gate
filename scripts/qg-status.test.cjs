@@ -178,50 +178,38 @@ test('render prints one line per field and shows nenhum when no tool has alerts'
   ]);
 });
 
-test(
-  'qg status CLI reads origin and the gh output from the command line',
-  {
-    skip: process.platform === 'win32',
-  },
-  () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-status-cli-'));
-    childProcess.execFileSync('git', ['init', '-q'], { cwd: root });
-    childProcess.execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/o/r.git'], {
-      cwd: root,
-    });
-    fs.mkdirSync(path.join(root, 'scripts'));
-    fs.writeFileSync(
-      path.join(root, 'scripts', 'baseline.json'),
-      JSON.stringify({ coverage: { lines: 90 } }),
-    );
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-status-bin-'));
-    const gh = path.join(bin, 'gh');
-    fs.writeFileSync(
-      gh,
-      [
-        '#!/bin/sh',
-        'case "$*" in',
-        "  *code-scanning*) printf 'semgrep\\thigh\\t\\tr1\\t1\\t2026-01-01T00:00:00Z\\n' ;;",
-        "  *dependabot*) printf '2\\n3\\n' ;;",
-        'esac',
-        '',
-      ].join('\n'),
-    );
-    fs.chmodSync(gh, 0o755);
-    const script = path.join(__dirname, 'qg-status.cjs');
-    const r = childProcess.spawnSync(process.execPath, [script, '--json'], {
-      cwd: root,
-      encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
-    });
-    assert.equal(r.status, 0);
-    const json = JSON.parse(r.stdout);
-    assert.equal(json.repo, 'o/r');
-    assert.equal(json.coverage.lines, 90);
-    assert.equal(json.codeScanning.total, 1);
-    assert.equal(json.dependabotOpen, 5);
-  },
-);
+test('qg status CLI reads origin and the gh output from the command line', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-status-cli-'));
+  childProcess.execFileSync('git', ['init', '-q'], { cwd: root });
+  childProcess.execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/o/r.git'], {
+    cwd: root,
+  });
+  fs.mkdirSync(path.join(root, 'scripts'));
+  fs.writeFileSync(path.join(root, 'scripts', 'baseline.json'), JSON.stringify({ coverage: { lines: 90 } }));
+  // gh falso em Node (QG_GH): no Windows o execFileSync não roda shell script sem extensão.
+  const gh = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qg-status-bin-')), 'gh.cjs');
+  fs.writeFileSync(
+    gh,
+    [
+      "const args = process.argv.slice(2).join(' ');",
+      "if (args.includes('code-scanning')) process.stdout.write('semgrep\\thigh\\t\\tr1\\t1\\t2026-01-01T00:00:00Z\\n');",
+      "else if (args.includes('dependabot')) process.stdout.write('2\\n3\\n');",
+      '',
+    ].join('\n'),
+  );
+  const script = path.join(__dirname, 'qg-status.cjs');
+  const r = childProcess.spawnSync(process.execPath, [script, '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, QG_GH: gh },
+  });
+  assert.equal(r.status, 0);
+  const json = JSON.parse(r.stdout);
+  assert.equal(json.repo, 'o/r');
+  assert.equal(json.coverage.lines, 90);
+  assert.equal(json.codeScanning.total, 1);
+  assert.equal(json.dependabotOpen, 5);
+});
 
 test('qg status CLI exits 2 outside a GitHub remote and prints the error', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-status-nogit-'));

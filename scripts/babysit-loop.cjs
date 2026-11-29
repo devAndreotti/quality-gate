@@ -20,6 +20,7 @@ function parseArgs(argv) {
     else if (arg.startsWith('--max-cycles=')) args.maxCycles = Number(arg.slice('--max-cycles='.length));
     else if (arg === '--json') args.json = true;
     else if (arg === '--once') args.once = true;
+    else if (/^\d+$/.test(arg)) args.pr = Number(arg);
   }
   return args;
 }
@@ -90,12 +91,15 @@ function runBabysitCycle(options) {
   };
 }
 
-function printHuman(result) {
-  console.log('\n👀 Babysit Loop');
-  console.log('═══════════════\n');
-  console.log(`PR: #${result.pr}`);
-  console.log(`Next: ${result.loop.next}`);
-  console.log(`Actions: ${result.actions.join(', ') || 'none'}`);
+const NEXT = { stop: 'parar', wait: 'esperar o CI', fix: 'corrigir', escalate: 'pedir ajuda a uma pessoa' };
+
+function printHuman(result, log = console.log) {
+  log('\n👀 Babysit (um ciclo)');
+  log('═══════════════════\n');
+  log(`PR:      #${result.pr}`);
+  log(`Motivo:  ${result.loop.reason}`);
+  log(`Próximo: ${NEXT[result.loop.next] || result.loop.next}`);
+  log(`Ações:   ${result.actions.join(', ') || 'nenhuma'}`);
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -117,5 +121,6 @@ if (require.main === module) {
 module.exports = {
   decideLoopState,
   parseArgs,
+  printHuman,
   runBabysitCycle,
 };

@@ -103,6 +103,12 @@ function resolveAiSettings({ root, env = process.env }) {
   };
 }
 
+/**
+ * @param {string} baseUrl
+ * @param {string} method
+ * @param {string} pathname
+ * @param {{ body?: any, apiKey?: string|null, timeoutMs?: number }} options
+ */
 function requestJson(baseUrl, method, pathname, { body, apiKey, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const url = new URL(`${baseUrl}${pathname}`);

@@ -56,7 +56,8 @@ test(
     const report = readReport(root);
     assert.notDeepEqual(report, []);
     assert.ok(Array.isArray(report), 'real report is ESLint JSON output (an array of results)');
-    const entry = report.find((item) => item.filePath.endsWith('scripts/bad.cjs'));
+    // O ESLint grava filePath com o separador do SO (\ no Windows).
+    const entry = report.find((item) => item.filePath.replace(/\\/g, '/').endsWith('scripts/bad.cjs'));
     assert.ok(entry, 'report has an entry for the file with the violation');
     assert.ok(entry.messages.some((message) => message.ruleId === 'no-unused-vars'));
   },
