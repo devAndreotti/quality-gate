@@ -106,23 +106,30 @@ const COMPANY_SKIPPED = new Set([
   '.codex/skills/babysit-pr/references/fix-playbook.md',
 ]);
 
-function installMode(root) {
+function installOptions(root) {
   try {
-    return JSON.parse(readText(root, POLICY_PATH)).install?.mode || 'full';
+    return JSON.parse(readText(root, POLICY_PATH)).install || {};
   } catch {
-    return 'full';
+    return {};
   }
 }
 
-function requiredFiles(mode) {
+function installMode(root) {
+  return installOptions(root).mode || 'full';
+}
+
+// install.sonar === false (modo personal sem --sonar): o init não copia sonar-project.properties.
+function requiredFiles(mode, install = {}) {
   if (mode !== 'company') {
-    return REQUIRED_FILES;
+    return install.sonar === false
+      ? REQUIRED_FILES.filter((file) => file !== 'sonar-project.properties')
+      : REQUIRED_FILES;
   }
   return [...REQUIRED_FILES.filter((file) => !COMPANY_SKIPPED.has(file)), '.quality-gate/VERSION'];
 }
 
-function checkRequiredFiles(root, mode = 'full') {
-  const files = requiredFiles(mode);
+function checkRequiredFiles(root, mode = 'full', install = installOptions(root)) {
+  const files = requiredFiles(mode, install);
   const missing = files.filter((file) => !exists(root, file));
   return {
     level: missing.length ? 'fail' : 'ok',

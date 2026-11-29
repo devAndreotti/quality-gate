@@ -340,6 +340,8 @@ test('doctor trata policy ilegível como instalação completa; readPackageScrip
   assert.equal(analyzeQualityGate({ root }).mode, 'full');
   assert.ok(requiredFiles('company').includes('.quality-gate/VERSION'));
   assert.ok(!requiredFiles('company').includes('.github/FUNDING.yml'));
+  assert.ok(!requiredFiles('personal', { sonar: false }).includes('sonar-project.properties'));
+  assert.ok(requiredFiles('personal', { sonar: true }).includes('sonar-project.properties'));
   write(root, 'package.json', '{ quebrado');
   assert.deepEqual(readPackageScripts(root), {});
 });

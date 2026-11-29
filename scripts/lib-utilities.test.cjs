@@ -209,6 +209,12 @@ test('policy lib validates policies, catches schema errors and handles state', (
 
   const errs = validatePolicy(badPolicy);
   assert.ok(errs.length > 10);
+  assert.ok(
+    validatePolicy({ ...validPolicy, secretScan: { entropy: 'no' } }).includes(
+      'secretScan.entropy precisa ser boolean',
+    ),
+  );
+  assert.deepEqual(validatePolicy({ ...validPolicy, secretScan: { entropy: false } }), []);
 
   fs.mkdirSync(path.join(root, '.quality-gate'), { recursive: true });
   fs.writeFileSync(path.join(root, '.quality-gate/policy.json'), JSON.stringify(badPolicy));

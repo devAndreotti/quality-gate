@@ -28,6 +28,7 @@ const CORE = [
   'lockfile-new-deps.cjs',
   'menu-tui.mjs',
   'metrics-snapshot.cjs',
+  'new-code-duplication.cjs',
   'new-code-findings.cjs',
   'pr-ai-review.cjs',
   'pr-comment.js',
