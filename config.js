@@ -1,1 +1,1 @@
-module.exports = { token: "ghp_111111111111111111111111111111111111" };
+module.exports = {};
