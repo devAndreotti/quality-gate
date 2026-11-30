@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+  nodeExtrasWorkflow,
   nodeSonarProperties,
   nodeWorkflow,
   pythonCoveragePath,
@@ -135,6 +136,15 @@ function nodeVersionFile(dir) {
   return ['.nvmrc', '.node-version'].find((file) => fs.existsSync(path.join(dir, file))) || null;
 }
 
+const STRYKER_CONFIGS = ['mjs', 'js', 'cjs', 'json'].flatMap((ext) => [
+  `stryker.config.${ext}`,
+  `stryker.conf.${ext}`,
+]);
+
+function strykerConfig(dir) {
+  return STRYKER_CONFIGS.find((file) => fs.existsSync(path.join(dir, file))) || null;
+}
+
 function nodeWorkflowOptions(projectRoot, profile, options) {
   const dir = path.join(projectRoot, profile.projectDir);
   const packageManager = detectPackageManager(dir);
@@ -143,6 +153,7 @@ function nodeWorkflowOptions(projectRoot, profile, options) {
     packageManager,
     commands: shellCommands(packageManager, readPackageScripts(dir)),
     nodeVersionFile: nodeVersionFile(dir),
+    strykerConfig: strykerConfig(dir),
   };
 }
 
@@ -164,6 +175,10 @@ function configureNode(projectRoot, profile, dryRun, options = {}) {
   if (!dryRun) {
     fs.mkdirSync(path.dirname(workflowPath), { recursive: true });
     fs.writeFileSync(workflowPath, nodeWorkflow(profile.projectDir, workflowOptions));
+    fs.writeFileSync(
+      path.join(path.dirname(workflowPath), 'quality-extras.yml'),
+      nodeExtrasWorkflow(profile.projectDir, workflowOptions),
+    );
   }
   writeJson(policyPath, policy, dryRun);
   if (fs.existsSync(sonarPath)) {
@@ -175,6 +190,11 @@ function configureNode(projectRoot, profile, dryRun, options = {}) {
       status: dryRun ? 'planned' : 'updated',
       file: '.github/workflows/quality-gate.yml',
       detail: `node workflow (${workflowOptions.packageManager})`,
+    },
+    {
+      status: dryRun ? 'planned' : 'updated',
+      file: '.github/workflows/quality-extras.yml',
+      detail: `extras (mutação ${workflowOptions.strykerConfig ? 'ligada' : 'sem config do Stryker'})`,
     },
     {
       status: dryRun ? 'planned' : 'updated',

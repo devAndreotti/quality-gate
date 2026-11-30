@@ -49,7 +49,6 @@ const REQUIRED_FILES = [
   SCHEMA_PATH,
   '.github/copilot-instructions.md',
   '.github/dependabot.yml',
-  '.github/FUNDING.yml',
   '.github/workflows/quality-gate.yml',
   'scripts/baseline.json',
   'scripts/babysit-loop.cjs',
@@ -99,7 +98,6 @@ const COMPANY_SKIPPED = new Set([
   'CHANGELOG.md',
   '.github/copilot-instructions.md',
   '.github/dependabot.yml',
-  '.github/FUNDING.yml',
   'sonar-project.properties',
   '.codex/skills/babysit-pr/SKILL.md',
   '.codex/skills/babysit-pr/references/pr-watcher.md',
@@ -118,12 +116,17 @@ function installMode(root) {
   return installOptions(root).mode || 'full';
 }
 
-// install.sonar === false (modo personal sem --sonar): o init não copia sonar-project.properties.
+// O que o init deixou de fora por opção (policy.install) não é exigido: sonar-project.properties
+// sem --sonar, dependabot.yml com --no-dependabot, e .codex/ e copilot-instructions.md fora de --agents.
 function requiredFiles(mode, install = {}) {
   if (mode !== 'company') {
-    return install.sonar === false
-      ? REQUIRED_FILES.filter((file) => file !== 'sonar-project.properties')
-      : REQUIRED_FILES;
+    const agents = Array.isArray(install.agents) ? install.agents : null;
+    const skipped = (file) =>
+      (install.sonar === false && file === 'sonar-project.properties') ||
+      (install.dependabot === false && file === '.github/dependabot.yml') ||
+      (agents && !agents.includes('codex') && file.startsWith('.codex/')) ||
+      (agents && !agents.includes('copilot') && file === '.github/copilot-instructions.md');
+    return REQUIRED_FILES.filter((file) => !skipped(file));
   }
   return [...REQUIRED_FILES.filter((file) => !COMPANY_SKIPPED.has(file)), '.quality-gate/VERSION'];
 }
@@ -262,10 +265,15 @@ function checkPolicyBranchProtection(root, policy) {
 }
 
 function checkSkillSize(root, mode = 'full') {
-  if (mode === 'company') {
-    return { level: 'ok', name: 'SKILL.md <= 500 linhas', detail: 'skill não instalada no modo company' };
+  // A skill vai para .codex/ e/ou .claude/ conforme policy.install.agents; o arquivo exigido fica no checkRequiredFiles.
+  const file = ['.codex', '.claude']
+    .map((dir) => `${dir}/skills/babysit-pr/SKILL.md`)
+    .find((candidate) => exists(root, candidate));
+  if (!file) {
+    const detail = mode === 'company' ? 'skill não instalada no modo company' : 'skill não instalada';
+    return { level: 'ok', name: 'SKILL.md <= 500 linhas', detail };
   }
-  const skill = readText(root, '.codex/skills/babysit-pr/SKILL.md');
+  const skill = readText(root, file);
   const lines = lineCount(skill);
   return {
     level: lines <= 500 ? 'ok' : 'fail',

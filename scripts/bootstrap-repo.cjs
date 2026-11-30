@@ -91,11 +91,15 @@ function detectProjectInfo(projectRoot) {
   const repo = remote?.repo || projectName;
   const owner = remote?.owner || 'devAndreotti';
 
+  // Diretório do pyproject.toml (python-uv), no formato do Dependabot.
+  const uvDir = ['', 'pipeline'].find((dir) => fs.existsSync(path.join(projectRoot, dir, 'pyproject.toml')));
+
   return {
     owner,
     repo,
     projectName,
     packageJson,
+    uvDirectory: uvDir === undefined ? null : `/${uvDir}`,
   };
 }
 
@@ -196,6 +200,16 @@ function dependabotContent(info) {
     ],
   ];
 
+  if (info.uvDirectory) {
+    updates.unshift([
+      '  - package-ecosystem: "uv"',
+      `    directory: "${info.uvDirectory}"`,
+      '    schedule:',
+      '      interval: "weekly"',
+    ]);
+  }
+
+  // npm, yarn e pnpm usam o mesmo ecossistema no Dependabot.
   if (info.packageJson) {
     updates.unshift([
       '  - package-ecosystem: "npm"',
@@ -677,6 +691,8 @@ module.exports = {
   README_START,
   buildReadmeScaffold,
   buildProjectPolicy,
+  dependabotContent,
+  detectProjectInfo,
   detectSurfaces,
   parseArgs,
   runBootstrap,

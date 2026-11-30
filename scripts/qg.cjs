@@ -464,11 +464,13 @@ const DETAILS = {
     ['qg fleet', 'qg fleet open   # reabre o HTML sem consultar o GitHub'],
   ],
   init: [
-    'Instala ou atualiza o gate num projeto. company (padrão): só o gate, sem Sonar nem extras. personal: o antigo qg-init (workflows extras, .codex, Sonar com --sonar, setup.js do GitHub). Nenhum modo commita; scripts experimentais só com --with-experimental.',
-    'grava scripts/, .quality-gate/, o workflow e o script "qg" do package.json',
+    'Instala ou atualiza o gate num projeto. Num terminal e sem flags de escolha, abre um assistente que explica e pergunta cada opção (--yes pula). company (padrão): só o gate, sem Sonar nem extras. personal: o antigo qg-init (workflows extras, Sonar com --sonar, setup.js do GitHub). --agents claude,codex,copilot|none (padrão: personal claude,codex; company none) e --dependabot/--no-dependabot (padrão: ligado só no personal). Nenhum modo commita; scripts experimentais só com --with-experimental.',
+    'grava scripts/, .quality-gate/, o workflow, o script "qg" do package.json e, por opção, skills de agente e .github/dependabot.yml',
     [
-      'node <checkout-do-gate>/scripts/qg.cjs init --branches dev,main',
-      'qg init --mode personal --sonar --skip-github',
+      'node <checkout-do-gate>/scripts/qg.cjs init   # assistente',
+      'qg init --branches dev,main --yes',
+      'qg init --mode personal --sonar --skip-github --agents claude,copilot',
+      'qg init --mode company --dependabot --agents codex',
       'qg init --with-experimental   # inclui ai-evals-gate, ast-graph, boundary-gate, eval-sample',
     ],
   ],

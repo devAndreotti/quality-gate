@@ -26,6 +26,10 @@
 
 ![Quality Gate banner](./Banner.png)
 
+<p align="center">
+  <a href="https://devandreotti.github.io/quality-gate/guia.html"><b>📖 Full qg guide</b></a> (in Portuguese): what it is, install, company and personal modes, the 17 commands and how to use it with AI.
+</p>
+
 > "Real software needs mathematical guarantees at its base, not promises from LLMs. AI helps with the exceptions; plain CPU and determinism guard the gate." (Akita Way)
 
 ---
@@ -123,15 +127,15 @@ Clone this repository once and run init **from inside the target project**, call
 
 ```bash
 cd ~/projects/my-app
-node ~/tooling/quality-gate/scripts/qg.cjs init --branches dev,main
+node ~/tooling/quality-gate/scripts/qg.cjs init   # in a terminal, opens the wizard
 git status            # no mode commits: review and commit
 npm run qg -- doctor  # or: yarn qg doctor / node scripts/qg.cjs doctor
 ```
 
 | Mode | Command | What it installs |
 |---|---|---|
-| company (default) | `qg init` | `scripts/`, `.quality-gate/`, the gate workflow and the `qg` script in `package.json`. No Sonar, no extra workflows, no FUNDING/dependabot/`.codex`, no GitHub calls |
-| personal | `qg init --mode personal` | The same, plus `.github/` (CodeQL, Semgrep, Scorecard, secret scan, extras), `.codex/` (babysit-pr skill), `VERSION` and `CHANGELOG.md` when missing, and `setup.js` (PR ruleset and branch protection) when a GitHub token is available |
+| company (default) | `qg init` | `scripts/`, `.quality-gate/`, the gate workflow, `quality-extras.yml` (Node: lint and duplication on new code, new lockfile dependencies, incremental mutation when a Stryker config exists) and the `qg` script in `package.json`. No Sonar, no extra workflows, no agents or dependabot by default, no FUNDING, no GitHub calls |
+| personal | `qg init --mode personal` | The same, plus `.github/` (CodeQL, Semgrep, Scorecard, secret scan, extras; no `FUNDING.yml`), the babysit-pr skills for Claude and Codex, `.github/dependabot.yml`, `VERSION` and `CHANGELOG.md` when missing, and `setup.js` (PR ruleset and branch protection) when a GitHub token is available |
 
 `qg init` options (from [`scripts/init.cjs`](./scripts/init.cjs)):
 
@@ -141,13 +145,18 @@ npm run qg -- doctor  # or: yarn qg doctor / node scripts/qg.cjs doctor
 | `--branches dev,main` | Workflow branches; the first one is the PR base (used by `qg diff` and the panel) |
 | `--runs-on self-hosted,label` | Runner of the generated workflow |
 | `--secret-ignore .agents/` | Folders the secret scan ignores |
+| `--agents claude,codex,copilot\|none` | AI agents (default: personal `claude,codex`; company `none`). claude and codex: babysit-pr skill in `.claude/skills/` and `.codex/skills/`; copilot: a gate block between `<!-- quality-gate:start -->` and `<!-- quality-gate:end -->` in `.github/copilot-instructions.md`, leaving the rest of the file alone. An agent removed from the list is not deleted: init stops updating it and warns |
+| `--dependabot`, `--no-dependabot` | Creates a `.github/dependabot.yml` generated for the project (npm/yarn/pnpm, uv, GitHub Actions), only when missing (default: on in personal, off in company) |
+| `--yes` | Skips the wizard: uses the saved policy and the defaults |
 | `--with-experimental` | Includes the experimental scripts from the catalog |
 | `--skip-baseline` | Does not capture the baseline (by default, without `scripts/baseline.json`, init tries to build it from `coverage/`) |
 | `--force` | Overwrites a project file that has the same name as a gate file |
 | `--dry-run`, `--json` | Show the plan only / JSON output |
 | `--sonar`, `--sonar-org ORG` | Personal only: `sonar-project.properties` and the SonarCloud job |
-| `--repo owner/repo`, `--skip-github`, `--skip-codex` | Personal only: `setup.js` target, skip the remote step, skip `.codex/` |
+| `--repo owner/repo`, `--skip-github` | Personal only: `setup.js` target, skip the remote step (ruleset and branch protection) |
+| `--skip-codex` | Deprecated: removes codex from `--agents` and warns |
 
+- In a terminal (stdin and stdout), with no choice flags (`--mode`, `--branches`, `--agents`, `--dependabot`, `--sonar`, `--skip-github`, `--with-experimental`) and without `--yes`/`--json`/`--dry-run`, init becomes a wizard: it shows what it detected (stack, package manager, branch, remote), asks for mode, branches, agents, dependabot, SonarCloud and branch protection (personal only) and experimental scripts, shows the plan and asks `Confirmar? [s/N]`. Outside a terminal (CI, agents) nothing changes.
 - Running it again updates only the gate's files and reuses the options saved in `policy.install`.
 - The package manager comes from the lockfile (npm, pnpm, Yarn 1 or Yarn 2+), and the Node version from `.nvmrc`.
 - Without a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`), the remote step of personal mode is skipped with a warning.
@@ -257,7 +266,7 @@ npm run qg -- snapshot --pr 42   # CI, reviews and blockers of the PR
 npm run qg -- babysit 42         # one cycle: ready, or the next step
 ```
 
-The continuous loop (read the failure, fix, push, wait for CI again) belongs to the agent: ask an agent that has the **babysit-pr** skill to "babysit PR #42". Personal mode installs the skill in `.codex/skills/babysit-pr/`; it calls `babysit-loop.cjs --once --json` on each turn and only declares the PR ready when `snapshot.merge.ready` is `true`.
+The continuous loop (read the failure, fix, push, wait for CI again) belongs to the agent: ask an agent that has the **babysit-pr** skill to "babysit PR #42". init installs the skill in `.claude/skills/babysit-pr/` and `.codex/skills/babysit-pr/` according to `--agents` (personal default: both); it calls `babysit-loop.cjs --once --json` on each turn and only declares the PR ready when `snapshot.merge.ready` is `true`.
 
 **Install in a new project**
 

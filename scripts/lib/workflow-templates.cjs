@@ -214,6 +214,7 @@ const ACTIONS = {
   downloadArtifact: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8',
   sonarScan: 'SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8',
   sonarGate: 'sonarsource/sonarqube-quality-gate-action@ad79b13d38cce47457fb4059994f2d79e1dc625a # master',
+  cache: 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0',
   uploadSarif: 'github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5',
 };
 
@@ -538,6 +539,121 @@ function nodeWorkflow(projectDir, options = {}) {
   return `${header.join('\n')}\n${body}\n`;
 }
 
+// Binário do projeto (node_modules/.bin) sem baixar nada: o stryker vem do lockfile.
+const EXEC = { npm: 'npx --no-install', pnpm: 'pnpm exec', yarn: 'yarn', yarn1: 'yarn' };
+
+// Saída para arquivo e status devolvido no fim: o pipe para o tee perderia o exit code.
+function summaryStep(name, command, extra = {}) {
+  return [
+    `      - name: ${name}`,
+    ...(extra.if ? [`        if: ${extra.if}`] : []),
+    '        run: |',
+    '          set +e',
+    `          ${command} > "$RUNNER_TEMP/out.txt" 2>&1`,
+    '          status=$?',
+    '          { echo \'```text\'; cat "$RUNNER_TEMP/out.txt"; echo \'```\'; } | tee -a "$GITHUB_STEP_SUMMARY"',
+    '          exit "$status"',
+  ];
+}
+
+// Bloco literal: texto com ": " numa linha plana quebraria o YAML.
+const echoSummary = (text) => ['      - run: |', `          echo "${text}" | tee -a "$GITHUB_STEP_SUMMARY"`];
+
+// Quality Extras gerado: código novo, dependências novas e mutação incremental, sem serviço externo.
+// options: os do nodeWorkflow e strykerConfig (caminho relativo ao projectDir, ou null).
+/** @param {string} projectDir @param {any} [options] */
+function nodeExtrasWorkflow(projectDir, options = {}) {
+  const workingDirectory = projectDir === '.' ? '.' : projectDir;
+  const pm = options.packageManager || 'npm';
+  const opts = { ...options, commands: options.commands || { install: 'npm ci' } };
+  const branches = opts.branches && opts.branches.length > 0 ? opts.branches : ['main'];
+  const job = (id, name, extra) => jobHeader(id, name, opts, extra);
+  const onPr = "github.event_name == 'pull_request'";
+  const baseEnv = ['        env:', '          BASE: origin/${{ github.base_ref }}'];
+
+  const newCode = [
+    ...job('new-code', 'Achados no código novo (lint e duplicação)', { if: onPr, timeout: 15 }),
+    '    steps:',
+    ...nodeSetupSteps(workingDirectory, opts, { fetchDepth: true }),
+    ...summaryStep('Lint no código novo', 'node scripts/new-code-findings.cjs --base "$BASE"'),
+    ...baseEnv,
+    ...summaryStep('Duplicação no código novo', 'node scripts/new-code-duplication.cjs --base "$BASE"', {
+      if: 'success() || failure()',
+    }),
+    ...baseEnv,
+  ];
+
+  const lockfileReadable = pm === 'npm' && workingDirectory === '.';
+  const lockfile = [
+    ...job('lockfile-new-deps', 'Dependências novas no lockfile (advisory)', { if: onPr, timeout: 10 }),
+    '    continue-on-error: true',
+    '    steps:',
+    ...(lockfileReadable
+      ? [
+          ...nodeSetupSteps('.', opts, { fetchDepth: true, install: false }),
+          ...summaryStep(
+            'Dependências novas',
+            'node scripts/lockfile-new-deps.cjs --base "$BASE" --check-age',
+          ),
+          ...baseEnv,
+        ]
+      : echoSummary('lockfile-new-deps só lê package-lock.json na raiz: pulado.')),
+  ];
+
+  const stryker = opts.strykerConfig;
+  const mutation = [
+    ...job('mutation', 'Mutação incremental (advisory)', {
+      timeout: 30,
+      workingDirectory: stryker ? workingDirectory : null,
+    }),
+    '    continue-on-error: true',
+    '    steps:',
+    ...(stryker
+      ? [
+          ...nodeSetupSteps(workingDirectory, opts),
+          '      - name: Cache do estado incremental do Stryker',
+          `        uses: ${ACTIONS.cache}`,
+          '        with:',
+          `          path: ${rootPath(workingDirectory, '.quality-gate/reports/stryker-incremental.json')}`,
+          '          key: stryker-incremental-${{ github.ref }}-${{ github.sha }}',
+          '          restore-keys: |',
+          '            stryker-incremental-${{ github.ref }}-',
+          `            stryker-incremental-refs/heads/${branches[0]}-`,
+          ...runStep(
+            'Stryker incremental',
+            `${EXEC[pm] || EXEC.npm} stryker run ${stryker} --incremental --incrementalFile .quality-gate/reports/stryker-incremental.json`,
+          ),
+        ]
+      : echoSummary('Sem config do Stryker no projeto: mutação não roda.')),
+  ];
+
+  const header = [
+    '# quality-gate:managed-workflow version 2',
+    '# Gerado por scripts/configure-project.cjs. Para mudar, rode `qg init` de novo.',
+    ...(isSelfHosted(opts.runsOn)
+      ? ['# Runner self-hosted: nunca trocar pull_request por pull_request_target.']
+      : []),
+    'name: Quality Extras',
+    '',
+    'on:',
+    '  pull_request:',
+    '  push:',
+    `    branches: [${branches.join(', ')}]`,
+    '',
+    'concurrency:',
+    '  group: quality-extras-${{ github.ref }}',
+    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+    '',
+    'permissions:',
+    '  contents: read',
+    '',
+    ...(opts.commands.usesCorepack ? ['env:', "  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'", ''] : []),
+    'jobs:',
+  ];
+  const body = [newCode, lockfile, mutation].map((lines) => lines.join('\n')).join('\n\n');
+  return `${header.join('\n')}\n${body}\n`;
+}
+
 function nodeSonarProperties(current, projectDir) {
   const prefix = projectDir === '.' ? '' : `${projectDir}/`;
   const lines = current
@@ -587,6 +703,7 @@ module.exports = {
   rustWorkflow,
   REQUIRED_CHECKS,
   requiredChecks,
+  nodeExtrasWorkflow,
   nodeSonarProperties,
   nodeWorkflow,
   pythonCoveragePath,

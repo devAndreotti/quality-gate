@@ -4,14 +4,21 @@
 // Uso (a partir do checkout do quality-gate):
 //   node scripts/init.cjs --project <dir> [--mode company|personal] [--runs-on self-hosted,label]
 //                         [--branches dev,main] [--secret-ignore .agents/] [--with-experimental]
-//                         [--skip-baseline] [--force] [--dry-run] [--json]
-//   personal: [--sonar] [--sonar-org ORG] [--repo owner/repo] [--skip-github] [--skip-codex]
+//                         [--agents claude,codex,copilot|none] [--dependabot|--no-dependabot]
+//                         [--skip-baseline] [--force] [--dry-run] [--json] [--yes]
+//   personal: [--sonar] [--sonar-org ORG] [--repo owner/repo] [--skip-github]
 //
-// company (padrão): copia scripts/ e .quality-gate/ e gera só o workflow do gate. Sem Sonar, sem
-// outros workflows, sem FUNDING/dependabot/.codex e sem chamada ao GitHub.
+// Num terminal (stdin e stdout TTY), sem flag de escolha e sem --yes/--json/--dry-run, vira um
+// assistente que pergunta as opções (lib/init-wizard.cjs).
+// company (padrão): copia scripts/ e .quality-gate/ e gera o workflow do gate e o dos extras (código
+// novo, dependências novas, mutação incremental; no Node). Sem Sonar, sem outros workflows, sem
+// agentes nem dependabot por padrão e sem chamada ao GitHub.
 // personal: o que o antigo QualityGate.ps1 -Init fazia (inventário no plan.md da spec 005):
-// também .github/ (workflows extras), .codex/, VERSION e CHANGELOG.md se ausentes, Sonar só com
+// também .github/ (CodeQL, Semgrep e afins), VERSION e CHANGELOG.md se ausentes, Sonar só com
 // --sonar e o setup.js (ruleset, branch protection) quando houver token do GitHub.
+// Agentes (spec 006): claude e codex recebem a skill babysit-pr; copilot, um bloco no
+// .github/copilot-instructions.md. Padrão: personal claude,codex; company nenhum.
+// Nenhum modo cria .github/FUNDING.yml: o do gate é do repo dele, e o bootstrap.funding sai desligado.
 // Nenhum modo commita. Scripts experimentais (lib/catalog.cjs) só com --with-experimental.
 // Rodar de novo atualiza os arquivos do gate e reaproveita as opções gravadas em policy.install.
 const childProcess = require('node:child_process');
@@ -19,20 +26,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { configureProject, detectProjectProfile } = require('./configure-project.cjs');
 const { isExperimental } = require('./lib/catalog.cjs');
+const wizard = require('./lib/init-wizard.cjs');
 const { configureSonarProperties, detectRepoFromRemote } = require('./setup.js');
 
 const TEMPLATE_ROOT = path.resolve(__dirname, '..');
 const MODES = ['company', 'personal'];
 const COPY_ROOTS = ['scripts', '.quality-gate'];
-const PERSONAL_ROOTS = [...COPY_ROOTS, '.github', '.codex'];
+const AGENTS = ['claude', 'codex', 'copilot'];
+const DEFAULT_AGENTS = { company: [], personal: ['claude', 'codex'] };
+// A skill do claude é a do codex com outro caminho.
+const SKILL_SOURCE = '.codex/';
+const SKILL_TARGETS = { claude: '.claude/', codex: '.codex/' };
+const COPILOT_FILE = '.github/copilot-instructions.md';
+const BLOCK_START = '<!-- quality-gate:start -->';
+const BLOCK_END = '<!-- quality-gate:end -->';
 // Do projeto depois de criados: o modo personal só grava se não existirem, e não entram no manifesto.
-const CREATE_ONLY = [
-  'VERSION',
-  'CHANGELOG.md',
-  '.github/FUNDING.yml',
-  '.github/dependabot.yml',
-  '.github/copilot-instructions.md',
-];
+const CREATE_ONLY = ['VERSION', 'CHANGELOG.md'];
 // Fora da cópia: testes e admin deste repo, dados locais e o que o projeto já tem de seu.
 const SKIP = [
   /\.test\.(c?js|ps1)$/,
@@ -42,19 +51,41 @@ const SKIP = [
   /^scripts\/.*\.example\.json$/,
   /^\.quality-gate\/(policy\.json|state\.json)$/,
   /^\.quality-gate\/reports\//,
-  /^\.github\/workflows\/quality-gate\.yml$/, // gerado pelo configure-project
+  /^\.github\/workflows\/quality-(gate|extras)\.yml$/, // gerados pelo configure-project
+  /^\.github\/FUNDING\.yml$/, // link de doação do próprio gate, nunca vai para projeto
+  /^\.github\/dependabot\.yml$/, // o do projeto é gerado (ensureDependabot)
+  /^\.github\/copilot-instructions\.md$/, // vira bloco (--agents copilot)
 ];
 const GITIGNORE_ENTRIES = ['.quality-gate/state.json', '.quality-gate/reports/'];
 const MANIFEST = '.quality-gate/manifest.json';
 
+// "claude,codex" -> lista; "none" -> []. Nome desconhecido é erro de uso.
+function parseAgents(value) {
+  const names = String(value || '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  if (names.length === 1 && names[0] === 'none') return [];
+  const unknown = names.filter((name) => !AGENTS.includes(name));
+  if (unknown.length > 0 || names.length === 0) {
+    throw new Error(
+      `--agents: ${unknown.join(', ') || 'vazio'} não existe (use claude, codex, copilot ou none)`,
+    );
+  }
+  return names;
+}
+
 function parseArgs(argv) {
   const args = {
     project: process.cwd(),
-    mode: 'company',
+    mode: null, // null = padrão (company), e o assistente sabe que não veio flag
     runsOn: null,
     branches: null,
     secretScanIgnore: null,
     withExperimental: null,
+    dependabot: null,
+    agents: null,
+    yes: false,
     sonar: null,
     sonarOrg: null,
     repo: null,
@@ -84,6 +115,12 @@ function parseArgs(argv) {
       args.secretScanIgnore = list(argv[++index]);
     } else if (arg === '--with-experimental') {
       args.withExperimental = true;
+    } else if (arg === '--agents') {
+      args.agents = parseAgents(argv[++index]);
+    } else if (arg === '--yes' || arg === '-y') {
+      args.yes = true;
+    } else if (arg === '--dependabot' || arg === '--no-dependabot') {
+      args.dependabot = arg === '--dependabot';
     } else if (arg === '--sonar') {
       args.sonar = true;
     } else if (arg === '--sonar-org') {
@@ -164,11 +201,66 @@ function findConflicts(templateRoot, projectRoot, files) {
     if (installed.has(file) || !fs.existsSync(target)) {
       return false;
     }
-    return !fs.readFileSync(target).equals(fs.readFileSync(path.join(templateRoot, file)));
+    return !fs.readFileSync(target).equals(fs.readFileSync(templateSource(templateRoot, file)));
   });
 }
 
-// manifest: o que o gate considera seu (files mais experimental mantido de instalação anterior).
+// Caminho no template de um arquivo instalado: .claude/skills/x vem de .codex/skills/x.
+function templateSource(templateRoot, file) {
+  const relative = file.startsWith(SKILL_TARGETS.claude)
+    ? SKILL_SOURCE + file.slice(SKILL_TARGETS.claude.length)
+    : file;
+  return path.join(templateRoot, relative);
+}
+
+// Destinos da cópia: a skill do .codex/ vai para o diretório de cada agente escolhido.
+function installTargets(files, agents) {
+  return files.flatMap((file) => {
+    if (!file.startsWith(SKILL_SOURCE)) return [file];
+    const rest = file.slice(SKILL_SOURCE.length);
+    return ['claude', 'codex']
+      .filter((agent) => agents.includes(agent))
+      .map((agent) => SKILL_TARGETS[agent] + rest);
+  });
+}
+
+// Agente dono de um arquivo instalado (null se não for de agente).
+function agentOf(file) {
+  return Object.keys(SKILL_TARGETS).find((agent) => file.startsWith(SKILL_TARGETS[agent])) || null;
+}
+
+// Bloco do gate no copilot-instructions.md do projeto: cria, troca ou acrescenta, sem mexer no resto.
+function ensureCopilotBlock(templateRoot, projectRoot, dryRun) {
+  const file = path.join(projectRoot, COPILOT_FILE);
+  const body = fs.readFileSync(path.join(templateRoot, COPILOT_FILE), 'utf8').replace(/\r\n/g, '\n').trim();
+  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  const eol = current?.includes('\r\n') ? '\r\n' : '\n';
+  const block = `${BLOCK_START}\n${body}\n${BLOCK_END}`.replace(/\n/g, eol);
+  let next;
+  if (current === null) {
+    next = `${block}${eol}`;
+  } else {
+    const start = current.indexOf(BLOCK_START);
+    const end = current.indexOf(BLOCK_END, start);
+    if (start >= 0 && end > start) {
+      next = current.slice(0, start) + block + current.slice(end + BLOCK_END.length);
+    } else {
+      const sep = current.endsWith(eol) ? eol : `${eol}${eol}`;
+      next = `${current}${current ? sep : ''}${block}${eol}`;
+    }
+  }
+  if (next === current) return `${COPILOT_FILE}: bloco do gate em dia`;
+  if (!dryRun) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, next);
+  }
+  if (current === null) return `cria ${COPILOT_FILE} com o bloco do gate`;
+  return current.includes(BLOCK_START)
+    ? `${COPILOT_FILE}: atualiza só o bloco do gate`
+    : `${COPILOT_FILE}: acrescenta o bloco do gate no fim`;
+}
+
+// manifest: o que o gate considera seu (files mais o mantido de instalação anterior).
 function copyFiles(templateRoot, projectRoot, files, dryRun, manifest = files) {
   let changed = 0;
   if (!dryRun) {
@@ -176,7 +268,7 @@ function copyFiles(templateRoot, projectRoot, files, dryRun, manifest = files) {
     fs.writeFileSync(path.join(projectRoot, MANIFEST), `${JSON.stringify({ files: manifest }, null, 2)}\n`);
   }
   for (const file of files) {
-    const source = path.join(templateRoot, file);
+    const source = templateSource(templateRoot, file);
     const target = path.join(projectRoot, file);
     const content = fs.readFileSync(source);
     if (fs.existsSync(target) && fs.readFileSync(target).equals(content)) {
@@ -255,16 +347,19 @@ function completePolicy(templateRoot, projectRoot, dryRun) {
   );
 }
 
-// Grava policy.install. Modo company: nada de README, LICENSE, FUNDING ou dependabot do bootstrap pessoal.
+// Grava policy.install. Nenhum modo cria FUNDING (bootstrap.funding desligado nos dois);
+// company também não leva README nem LICENSE; o dependabot do setup.js segue install.dependabot.
 function applyInstallPolicy(projectRoot, install) {
   const policyPath = path.join(projectRoot, '.quality-gate', 'policy.json');
   const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
+  policy.bootstrap.funding.enabled = false;
+  // O validador exige o campo; o valor do template é a conta pessoal do mantenedor.
+  policy.bootstrap.funding.buyMeACoffee = 'disabled';
+  policy.bootstrap.dependabot.enabled = install.dependabot;
   if (install.mode === 'company') {
-    for (const key of ['license', 'funding', 'dependabot', 'readme']) {
+    for (const key of ['license', 'readme']) {
       policy.bootstrap[key].enabled = false;
     }
-    // O validador exige o campo; o valor do template é a conta pessoal do mantenedor.
-    policy.bootstrap.funding.buyMeACoffee = 'disabled';
     policy.github.copilotReview = false;
   }
   policy.install = install;
@@ -320,6 +415,19 @@ function runGitHubSetup(projectRoot, options, install, warnings) {
   return `falhou: setup.js saiu com ${result.status}`;
 }
 
+// .github/dependabot.yml gerado para o projeto (npm/yarn/pnpm, uv, github-actions), só se faltar.
+function ensureDependabot(projectRoot, enabled, dryRun) {
+  if (!enabled) return 'desligado (--dependabot liga)';
+  const file = path.join(projectRoot, '.github', 'dependabot.yml');
+  if (fs.existsSync(file)) return 'mantido (já existe)';
+  if (!dryRun) {
+    const { dependabotContent, detectProjectInfo } = require('./bootstrap-repo.cjs');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, dependabotContent(detectProjectInfo(projectRoot)));
+  }
+  return 'cria .github/dependabot.yml';
+}
+
 function updateGitignore(projectRoot, dryRun) {
   const gitignore = path.join(projectRoot, '.gitignore');
   const current = fs.existsSync(gitignore) ? fs.readFileSync(gitignore, 'utf8') : '';
@@ -366,6 +474,12 @@ function captureBaseline(projectRoot, dryRun) {
     : 'sem coverage: rode os testes com coverage e depois `qg coverage update`';
 }
 
+// --agents > policy > padrão do modo; --skip-codex (depreciado) só tira o codex. Ordem fixa na policy.
+function agentsFor(options, previous, mode) {
+  const chosen = options.agents ?? previous.agents ?? DEFAULT_AGENTS[mode];
+  return AGENTS.filter((agent) => chosen.includes(agent) && !(options.skipCodex && agent === 'codex'));
+}
+
 function resolveInstall(projectRoot, options, previous, mode, exec) {
   const install = {
     mode,
@@ -373,6 +487,8 @@ function resolveInstall(projectRoot, options, previous, mode, exec) {
     branches: options.branches || previous.branches || ['main'],
     secretScanIgnore: options.secretScanIgnore || previous.secretScanIgnore || [],
     experimental: options.withExperimental ?? previous.experimental ?? false,
+    dependabot: options.dependabot ?? previous.dependabot ?? mode === 'personal',
+    agents: agentsFor(options, previous, mode),
   };
   if (mode !== 'personal') {
     if (options.sonar) throw new Error('--sonar só existe no modo personal (--mode personal)');
@@ -387,17 +503,8 @@ function resolveInstall(projectRoot, options, previous, mode, exec) {
   return install;
 }
 
-function runInit(options = {}) {
-  const templateRoot = path.resolve(options.templateRoot || TEMPLATE_ROOT);
-  const projectRoot = path.resolve(options.project || process.cwd());
-  const dryRun = Boolean(options.dryRun);
-  const mode = options.mode || 'company';
-  const exec = options.exec || childProcess.execFileSync;
-  if (!MODES.includes(mode)) {
-    throw new Error(
-      `modo ${mode} não existe: use --mode company ou --mode personal (o antigo qg-init virou --mode personal)`,
-    );
-  }
+// Projeto onde o init pode rodar; devolve o perfil (node ou python-uv). Também usado pelo assistente.
+function checkProject(templateRoot, projectRoot) {
   if (projectRoot === templateRoot) {
     throw new Error(
       'o projeto é o próprio checkout do quality-gate: rode o init do checkout do gate, de dentro do projeto',
@@ -410,13 +517,31 @@ function runInit(options = {}) {
   if (!['node', 'python-uv'].includes(profile.name)) {
     throw new Error(`stack ${profile.name} não suportada (node ou python-uv)`);
   }
+  return profile;
+}
+
+function runInit(options = {}) {
+  const templateRoot = path.resolve(options.templateRoot || TEMPLATE_ROOT);
+  const projectRoot = path.resolve(options.project || process.cwd());
+  const dryRun = Boolean(options.dryRun);
+  // Sem --mode, reaproveita o modo gravado na última instalação (policy.install.mode).
+  const mode = options.mode || readPolicy(projectRoot)?.install?.mode || 'company';
+  const exec = options.exec || childProcess.execFileSync;
+  if (!MODES.includes(mode)) {
+    throw new Error(
+      `modo ${mode} não existe: use --mode company ou --mode personal (o antigo qg-init virou --mode personal)`,
+    );
+  }
+  const profile = checkProject(templateRoot, projectRoot);
 
   const install = resolveInstall(projectRoot, options, readPolicy(projectRoot)?.install || {}, mode, exec);
   const personal = mode === 'personal';
-  const roots = personal
-    ? PERSONAL_ROOTS.filter((dir) => !(options.skipCodex && dir === '.codex'))
-    : COPY_ROOTS;
-  const files = templateFiles(templateRoot, options.exec, { roots, experimental: install.experimental });
+  const skill = install.agents.some((agent) => agent in SKILL_TARGETS);
+  const roots = [...COPY_ROOTS, ...(personal ? ['.github'] : []), ...(skill ? ['.codex'] : [])];
+  const files = installTargets(
+    templateFiles(templateRoot, options.exec, { roots, experimental: install.experimental }),
+    install.agents,
+  );
   const conflicts = findConflicts(templateRoot, projectRoot, files);
   if (conflicts.length > 0 && !options.force) {
     throw new Error(
@@ -424,14 +549,29 @@ function runInit(options = {}) {
     );
   }
   const warnings = [];
-  // Experimental de instalação anterior: não apaga nem atualiza, e segue no manifesto.
+  if (options.skipCodex) {
+    warnings.push('--skip-codex está depreciado: use --agents (ex.: --agents claude)');
+  }
+  // Experimental ou de agente fora da lista, de instalação anterior: não apaga nem atualiza, e segue no manifesto.
   const kept = [...readManifest(projectRoot)].filter(
-    (file) => isExperimental(file) && !files.includes(file) && fs.existsSync(path.join(projectRoot, file)),
+    (file) =>
+      (isExperimental(file) || agentOf(file)) &&
+      !files.includes(file) &&
+      fs.existsSync(path.join(projectRoot, file)),
   );
-  if (kept.length > 0) {
+  const keptExperimental = kept.filter((file) => isExperimental(file));
+  if (keptExperimental.length > 0) {
     warnings.push(
-      `scripts experimentais mantidos sem atualizar (use --with-experimental para atualizar): ${kept.join(', ')}`,
+      `scripts experimentais mantidos sem atualizar (use --with-experimental para atualizar): ${keptExperimental.join(', ')}`,
     );
+  }
+  for (const agent of Object.keys(SKILL_TARGETS)) {
+    const own = kept.filter((file) => agentOf(file) === agent);
+    if (own.length > 0) {
+      warnings.push(
+        `agente ${agent} fora de --agents: mantidos sem atualizar (não apagados): ${own.join(', ')}`,
+      );
+    }
   }
   const steps = [];
   const changed = copyFiles(templateRoot, projectRoot, files, dryRun, [...files, ...kept]);
@@ -440,6 +580,17 @@ function runInit(options = {}) {
     const extra = install.sonar ? ['sonar-project.properties'] : [];
     const created = copyMissing(templateRoot, projectRoot, [...CREATE_ONLY, ...extra], dryRun);
     steps.push({ step: 'Só se ausentes', detail: created.length ? created.join(', ') : 'nada a criar' });
+  }
+  steps.push({ step: 'Dependabot', detail: ensureDependabot(projectRoot, install.dependabot, dryRun) });
+  steps.push({ step: 'Agentes', detail: install.agents.length ? install.agents.join(', ') : 'nenhum' });
+  if (install.agents.includes('copilot')) {
+    steps.push({ step: 'Copilot', detail: ensureCopilotBlock(templateRoot, projectRoot, dryRun) });
+  } else if (fs.existsSync(path.join(projectRoot, COPILOT_FILE))) {
+    if (fs.readFileSync(path.join(projectRoot, COPILOT_FILE), 'utf8').includes(BLOCK_START)) {
+      warnings.push(
+        `agente copilot fora de --agents: bloco do gate em ${COPILOT_FILE} mantido sem atualizar`,
+      );
+    }
   }
   steps.push({ step: 'Versão', detail: writeVersion(templateRoot, projectRoot, dryRun) });
 
@@ -492,24 +643,34 @@ function oneLine(text) {
   return String(text).replace(/\r/g, '\\r').replace(/\n/g, '\\n');
 }
 
-function printResult(result) {
-  const dry = result.dryRun ? ' — dry-run, nada gravado' : '';
-  console.log(`\nQuality Gate init (${result.install.mode})${dry}`);
-  console.log(`Projeto: ${oneLine(result.projectRoot)} (${result.profile})`);
+// write: console.log ou a saída do assistente; plan: só o plano, sem o "Próximo".
+function printResult(result, write = console.log, plan = false) {
+  const dry = result.dryRun && !plan ? ' — dry-run, nada gravado' : '';
+  write(`\nQuality Gate init (${result.install.mode})${dry}`);
+  write(`Projeto: ${oneLine(result.projectRoot)} (${result.profile})`);
   for (const step of result.steps) {
-    console.log(`  ${step.step.padEnd(18)} ${oneLine(step.detail)}`);
+    write(`  ${step.step.padEnd(18)} ${oneLine(step.detail)}`);
   }
   for (const warning of result.warnings) {
-    console.log(`  aviso: ${oneLine(warning)}`);
+    write(`  aviso: ${oneLine(warning)}`);
   }
-  console.log(
-    '\nPróximo: revise o diff (git status), rode `yarn qg doctor` (ou `node scripts/qg.cjs doctor`) e commite.',
-  );
+  if (!plan) {
+    write(
+      '\nPróximo: revise o diff (git status), rode `yarn qg doctor` (ou `node scripts/qg.cjs doctor`) e commite.',
+    );
+  }
 }
 
-// deps (testes): env, exec e spawn injetados, sem rede nem gh de verdade.
+// deps (testes): env, exec, spawn, stdin e stdout injetados, sem rede nem gh de verdade.
+// Com o assistente, devolve uma Promise (resultado, ou null se cancelado).
 function main(argv = process.argv.slice(2), deps = {}) {
   const args = parseArgs(argv);
+  const stdin = deps.stdin || process.stdin;
+  const stdout = deps.stdout || process.stdout;
+  if (wizard.shouldAsk(args, stdin, stdout)) {
+    const api = { runInit, printResult, checkProject, readPolicy, remoteRepo, DEFAULT_AGENTS };
+    return wizard.runWizard({ args, deps, stdin, stdout, templateRoot: TEMPLATE_ROOT, api });
+  }
   const result = runInit({ ...args, ...deps });
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
@@ -520,12 +681,12 @@ function main(argv = process.argv.slice(2), deps = {}) {
 }
 
 if (require.main === module) {
-  try {
-    main();
-  } catch (error) {
-    console.error(`qg init: ${oneLine(error.message)}`);
-    process.exitCode = 1;
-  }
+  Promise.resolve()
+    .then(() => main())
+    .catch((error) => {
+      console.error(`qg init: ${oneLine(error.message)}`);
+      process.exitCode = 1;
+    });
 }
 
 module.exports = { addPackageScript, main, oneLine, parseArgs, runInit, templateFiles };
