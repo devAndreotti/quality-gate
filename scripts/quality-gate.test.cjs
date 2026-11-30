@@ -501,4 +501,10 @@ test('init lê coverage/lcov.info quando não há coverage-summary.json', () => 
   assert.equal(result.status, 'updated');
   assert.equal(baseline.coverage.lines, 75);
   assert.equal(baseline.coverage.branches, 50);
+
+  // coverage-summary.json vazio (rodada sem arquivos) não esconde o lcov.info (achado do e2e).
+  const empty = { total: { lines: { pct: null }, statements: { pct: null } } };
+  fs.writeFileSync(path.join(project, 'coverage', 'coverage-summary.json'), JSON.stringify(empty));
+  const again = runQualityGate({ root: project, command: 'update', now: '2026-11-30T00:00:00.000Z' });
+  assert.equal(again.status, 'updated');
 });
