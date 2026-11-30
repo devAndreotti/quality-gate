@@ -16,6 +16,7 @@ const CORE = [
   'diff-coverage-gate.cjs',
   'docker-gate.cjs',
   'doctor.cjs',
+  'e2e-smoke.cjs',
   'flaky-detect.cjs',
   'fleet-github.cjs',
   'fleet.cjs',
@@ -28,6 +29,7 @@ const CORE = [
   'lockfile-new-deps.cjs',
   'menu-tui.mjs',
   'metrics-snapshot.cjs',
+  'mutation-gate.cjs',
   'new-code-duplication.cjs',
   'new-code-findings.cjs',
   'pr-ai-review.cjs',
@@ -42,6 +44,7 @@ const CORE = [
   'secret-scan.cjs',
   'setup.js',
   'test-coverage-ci.cjs',
+  'test-first.cjs',
 ];
 
 // Nenhum workflow, script core ou o doctor usa estes (ver specs/005-instalador-unico-poda/plan.md).
