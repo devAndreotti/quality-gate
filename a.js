@@ -1,3 +1,1 @@
-export function f(a, b) {
-  return a + b;
-}
+export const x = 1;
