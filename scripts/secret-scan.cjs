@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { buildSarif, writeSarif } = require('./lib/sarif.cjs');
+const { verifyFindings } = require('./lib/secret-verify.cjs');
 
 const { SECRET_PATTERNS } = require('./lib/secret-rules.cjs');
 
@@ -136,11 +137,13 @@ function scanText(text, options = {}) {
     if (SUPPRESS_PATTERN.test(line) || ALLOW_PATTERN.test(line)) continue;
 
     const known = matchKnownPatterns(line);
+    // captureSecret (só o --verify): o valor fica no achado até o fechamento, que apaga antes de qualquer saída.
     const lineFindings = known.map((k) => ({
       id: k.pattern.id,
       name: k.pattern.name,
       column: k.index + 1,
       severity: 'error',
+      ...(options.captureSecret && { secret: line.slice(k.index, k.end) }),
     }));
     if (entropyOn && line.length <= ENTROPY_MAX_LINE) {
       for (const f of scanEntropyAndBase64(line, known)) lineFindings.push({ ...f, severity: 'warning' });
@@ -164,7 +167,11 @@ function scanFile(filePath, skipped = null, scanOptions = {}) {
   }
   try {
     const content = fs.readFileSync(filePath, 'utf8');
-    const findings = scanText(content, { file: filePath, entropy: scanOptions.entropy });
+    const findings = scanText(content, {
+      file: filePath,
+      entropy: scanOptions.entropy,
+      captureSecret: scanOptions.captureSecret,
+    });
     return findings.map((f) => ({ ...f, file: filePath }));
   } catch {
     return []; // ignora binarios
@@ -262,7 +269,11 @@ function scanUnifiedDiff(diff, ignorePatterns = [], scanOptions = {}) {
     }
     if (line.startsWith('+')) {
       const text = line.slice(1);
-      const lineFindings = scanText(text, { file: currentFile, entropy: scanOptions.entropy });
+      const lineFindings = scanText(text, {
+        file: currentFile,
+        entropy: scanOptions.entropy,
+        captureSecret: scanOptions.captureSecret,
+      });
       for (const f of lineFindings) {
         findings.push({
           ...f,
@@ -432,6 +443,13 @@ function writeBaseline(baselinePath, findings) {
   return entries.length;
 }
 
+// Texto da verificação (--verify) no SARIF e na saída de texto. Nunca carrega o segredo.
+function verificationNote(f) {
+  if (!f.verification) return '';
+  if (f.severity === 'critical') return ' [ATIVO: revogue agora]';
+  return ` [${f.verification}${f.verificationReason ? `: ${f.verificationReason}` : ''}]`;
+}
+
 function sarifFor(findings) {
   const rules = new Map();
   for (const f of findings) rules.set(f.id, { id: f.id, name: f.name });
@@ -441,7 +459,7 @@ function sarifFor(findings) {
     results: findings.map((f) => ({
       ruleId: f.id,
       level: f.severity === 'warning' ? 'warning' : 'error',
-      message: `${f.name}${f.encoding ? ' (base64)' : ''}: ${f.preview}`,
+      message: `${f.name}${f.encoding ? ' (base64)' : ''}: ${f.preview}${verificationNote(f)}`,
       uri: f.relFile,
       startLine: f.line,
       startColumn: f.column,
@@ -449,6 +467,33 @@ function sarifFor(findings) {
     })),
   });
 }
+
+function parseLimit(raw, args) {
+  const n = Number(raw);
+  if (Number.isInteger(n) && n >= 1) return n;
+  args.usageError = `--verify-limit precisa de um inteiro >= 1 (recebido: ${raw})`;
+  return undefined;
+}
+
+const HELP = `Uso: node scripts/secret-scan.cjs [--all|--diff|--history] [opções]
+
+  --all                 varre a árvore (padrão)
+  --diff                só o que está em stage e os arquivos novos
+  --history             linhas adicionadas em todo o histórico do git
+  --json                saída em JSON
+  --sarif <arquivo>     grava SARIF (qg-secrets)
+  --baseline <arquivo>  baseline (padrão .quality-gate/secrets-baseline.json)
+  --update-baseline     aceita os achados atuais (só com --all)
+  --ignore <padrão>     pula caminhos que contêm o padrão
+  --verify              pergunta ao provedor se cada credencial achada ainda vale
+                        (GitHub, Slack, Stripe, OpenAI e npm; o resto fica "não verificado")
+  --verify-limit <n>    no máximo n pedidos por execução (padrão 20)
+
+Atenção: --verify manda a credencial achada para o provedor dela (api.github.com,
+slack.com, api.stripe.com, api.openai.com, registry.npmjs.org), e para nenhum outro lugar.
+É opcional e nunca roda no CI gerado. Um pedido por segredo distinto, timeout de 5 s,
+sem retry. O valor nunca é impresso nem gravado. Credencial ativa vira severidade
+crítica: revogue agora.`;
 
 function parseArgs(argv = process.argv.slice(2)) {
   const args = { mode: 'all', root: process.cwd(), json: false, ignore: [] };
@@ -468,11 +513,18 @@ function parseArgs(argv = process.argv.slice(2)) {
     else if (arg.startsWith('--project=')) args.root = arg.slice('--project='.length);
     else if (arg === '--ignore') args.ignore.push(argv[++i]);
     else if (arg.startsWith('--ignore=')) args.ignore.push(arg.slice('--ignore='.length));
+    else if (arg === '--verify') args.verify = true;
+    else if (arg === '--verify-limit') args.verifyLimit = parseLimit(argv[++i], args);
+    else if (arg.startsWith('--verify-limit=')) {
+      args.verifyLimit = parseLimit(arg.slice('--verify-limit='.length), args);
+    } else if (arg === '--help' || arg === '-h') args.help = true;
   }
   return args;
 }
 
-function runSecretScan(options = {}) {
+// Coleta: varre, aplica allowlist do histórico e separa o que o baseline já aceita.
+// Retorna { result } em erro de uso/ambiente; o fechamento (finishScan) monta o resto.
+function collectScan(options) {
   const root = path.resolve(options.root || process.cwd());
   const mode = options.mode || 'all';
   const skipped = [];
@@ -503,22 +555,33 @@ function runSecretScan(options = {}) {
   } catch (err) {
     const message = String((err && err.message) || err).split(/\r?\n/)[0];
     return {
-      status: 'error',
-      mode,
-      root,
-      findingsCount: 0,
-      findings: [],
-      skippedCount: 0,
-      skipped: [],
-      error: message,
+      result: {
+        status: 'error',
+        mode,
+        root,
+        findingsCount: 0,
+        findings: [],
+        skippedCount: 0,
+        skipped: [],
+        error: message,
+      },
     };
   }
   for (const f of findings) {
     f.relFile = relativeFile(root, f.file);
     f.fingerprint = fingerprintOf(f, root);
   }
+  const accepted = new Set((baseline || []).map((e) => e.fingerprint));
+  const pending = findings.filter((f) => !accepted.has(f.fingerprint));
+  return { root, mode, skipped, baselinePath, baseline, findings, pending, allowed, unusedAllowed };
+}
+
+function finishScan(state, options) {
+  const { root, mode, skipped, baselinePath, baseline, allowed, unusedAllowed, pending } = state;
+  // O segredo capturado pelo --verify nunca sai daqui: some antes do baseline, do SARIF e do retorno.
+  for (const f of [...state.findings, ...allowed]) delete f.secret;
   if (options.updateBaseline) {
-    const baselineCount = writeBaseline(baselinePath, findings);
+    const baselineCount = writeBaseline(baselinePath, state.findings);
     return {
       status: 'baseline-updated',
       mode,
@@ -531,15 +594,13 @@ function runSecretScan(options = {}) {
       skipped,
     };
   }
-  const accepted = new Set((baseline || []).map((e) => e.fingerprint));
-  const pending = findings.filter((f) => !accepted.has(f.fingerprint));
-  const seen = new Set(findings.map((f) => f.fingerprint));
+  const seen = new Set(state.findings.map((f) => f.fingerprint));
   // Obsoleto só no --all: --diff e --history veem uma fatia, não a árvore inteira.
   const baselineObsolete = mode === 'all' ? (baseline || []).filter((e) => !seen.has(e.fingerprint)) : [];
-  const baselineAcceptedCount = findings.length - pending.length;
+  const baselineAcceptedCount = state.findings.length - pending.length;
   if (options.sarif) writeSarif(options.sarif, sarifFor(pending));
   const warnings = pending.filter((f) => f.severity === 'warning');
-  findings = pending.filter((f) => f.severity !== 'warning');
+  let findings = pending.filter((f) => f.severity !== 'warning');
   let status = 'passed';
   if (findings.length > 0) status = 'failed';
   else if (warnings.length > 0) status = 'passed-with-warnings';
@@ -567,6 +628,28 @@ function runSecretScan(options = {}) {
   };
 }
 
+function runSecretScan(options = {}) {
+  const state = collectScan(options);
+  return state.result || finishScan(state, options);
+}
+
+// --verify: consulta o provedor de cada achado pendente (não os aceitos pelo baseline nem os avisos).
+async function runSecretScanAsync(options = {}) {
+  if (!options.verify || options.updateBaseline) return runSecretScan(options);
+  const state = collectScan({ ...options, captureSecret: true });
+  if (state.result) return state.result;
+  let verified;
+  try {
+    verified = await verifyFindings(
+      state.pending.filter((f) => f.severity !== 'warning'),
+      { fetch: options.fetch, limit: options.verifyLimit, timeoutMs: options.verifyTimeoutMs },
+    );
+  } finally {
+    for (const f of [...state.findings, ...state.allowed]) delete f.secret;
+  }
+  return { ...finishScan(state, options), verifyRequests: verified.requests };
+}
+
 // policy.secretScan.entropy === false desliga entropia e base64. Policy ilegível: deixa ligado
 // (quem valida a policy é o lib/policy.cjs, não o scanner).
 function readEntropyPolicy(root) {
@@ -578,59 +661,78 @@ function readEntropyPolicy(root) {
   }
 }
 
-function main() {
-  const args = parseArgs();
-  const result = runSecretScan(args);
+// Devolve o código de saída. io.log e io.fetch são injetáveis (testes).
+async function main(argv = process.argv.slice(2), io = {}) {
+  const log = io.log || console.log;
+  const args = parseArgs(argv);
+  if (args.help) {
+    log(HELP);
+    return 0;
+  }
+  if (args.usageError) {
+    log(`erro: ${args.usageError}`);
+    return 2;
+  }
+  const result = args.verify ? await runSecretScanAsync({ ...args, fetch: io.fetch }) : runSecretScan(args);
   if (args.json) {
-    console.log(JSON.stringify(result, null, 2));
+    log(JSON.stringify(result, null, 2));
   } else {
-    console.log(`\nSecret Scan (${result.mode}): ${result.status.toUpperCase()}`);
-    if (result.status === 'error') console.log(`  erro: ${result.error}`);
+    log(`\nSecret Scan (${result.mode}): ${result.status.toUpperCase()}`);
+    if (result.status === 'error') log(`  erro: ${result.error}`);
     if (result.status === 'baseline-updated') {
-      console.log(`  ✅ baseline gravado: ${result.baselineCount} achado(s) em ${result.baselinePath}`);
+      log(`  ✅ baseline gravado: ${result.baselineCount} achado(s) em ${result.baselinePath}`);
     }
     const where = (f) =>
       `${f.file}:${f.line}${f.commit ? ` commit ${f.commit.slice(0, 12)}` : ''}${f.encoding ? ' (base64)' : ''}`;
     for (const f of result.findings.slice(0, TEXT_MAX_FINDINGS)) {
-      console.log(`  ❌ ${f.name} em ${where(f)} (${f.preview})`);
+      log(`  ❌ ${f.name} em ${where(f)} (${f.preview})${verificationNote(f)}`);
     }
     for (const f of (result.warnings || []).slice(0, TEXT_MAX_FINDINGS)) {
-      console.log(`  ⚠️  ${f.name} em ${where(f)} (${f.preview}, advisory)`);
+      log(`  ⚠️  ${f.name} em ${where(f)} (${f.preview}, advisory)`);
     }
     if (result.baselineAcceptedCount) {
-      console.log(`  ℹ️  ${result.baselineAcceptedCount} aceito(s) pelo baseline`);
+      log(`  ℹ️  ${result.baselineAcceptedCount} aceito(s) pelo baseline`);
     }
     for (const e of result.baselineObsolete || []) {
-      console.log(`  ⚠️  obsoleto no baseline: ${e.file} ${e.id} (rode --all --update-baseline)`);
+      log(`  ⚠️  obsoleto no baseline: ${e.file} ${e.id} (rode --all --update-baseline)`);
     }
     if (result.findingsCount > TEXT_MAX_FINDINGS) {
-      console.log(
+      log(
         `  ... mais ${result.findingsCount - TEXT_MAX_FINDINGS} achado(s) omitido(s) na saída (use --json)`,
       );
     }
     for (const s of result.skipped) {
-      console.log(`  ⚠️  nao escaneado: ${s.file} (${s.reason})`);
+      log(`  ⚠️  nao escaneado: ${s.file} (${s.reason})`);
     }
     if (result.allowedCount)
-      console.log(`  ℹ️  ${result.allowedCount} achado(s) do historico cobertos pela allowlist`);
+      log(`  ℹ️  ${result.allowedCount} achado(s) do historico cobertos pela allowlist`);
     for (const u of result.unusedAllowed || []) {
-      console.log(
+      log(
         `  ⚠️  entrada da allowlist sem achado correspondente (remover): ${u.commit.slice(0, 12)} ${u.file}:${u.line} ${u.id}`,
       );
     }
   }
-  if (result.status === 'error') process.exitCode = 2;
-  else process.exitCode = result.status === 'failed' ? 1 : 0;
+  if (result.verifyRequests !== undefined) {
+    log(`  ℹ️  --verify: ${result.verifyRequests} pedido(s) aos provedores`);
+  }
+  if (result.status === 'error') return 2;
+  return result.status === 'failed' ? 1 : 0;
 }
 
-if (require.main === module) main();
+if (require.main === module) {
+  main().then((code) => {
+    process.exitCode = code;
+  });
+}
 
 module.exports = {
   HISTORY_MAX_FINDINGS,
   SECRET_PATTERNS,
   isPlaceholder,
+  main,
   parseArgs,
   runSecretScan,
+  runSecretScanAsync,
   scanDirectory,
   scanFile,
   scanGitDiff,

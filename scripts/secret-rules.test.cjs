@@ -25,6 +25,7 @@ function r(charset, n) {
 const j = (...parts) => parts.join('');
 
 // [id, positivo, falso positivo comum]. Sem falso positivo explícito: o positivo cortado ao meio.
+/** @type {Array<[string, () => string, (string | (() => string))?]>} */
 const CASES = [
   ['openai_key', () => j('sk-', 'proj-', r(AN, 48)), 'pip install sk-learn'],
   ['github_pat', () => j('ghp', '_', r(AN, 36)), () => j('ghp', '_', r(AN, 20))],
