@@ -31,6 +31,8 @@ const PAGE_CSS = `  :root { color-scheme: dark light; --bg: #0d1117; --panel: #1
   td:first-child { white-space: nowrap; }
   .pr-title { font-weight: 600; margin-top: 0; }
   .blockers { margin: 0; padding-left: 20px; color: var(--warn); }
+  .cards.tools { margin-bottom: 0; }
+  .details { margin: 8px 0 0; padding-left: 18px; font-size: .85em; } .details li.ok { color: var(--muted); }
   footer { color: var(--muted); font-size: .85em; text-align: center; }
 `;
 

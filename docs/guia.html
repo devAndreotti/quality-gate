@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Guia do Quality Gate: o que é, como instalar, modos company e personal, os 17 comandos do qg e como passar o contexto para a IA.">
+<meta name="description" content="Guia do Quality Gate: o que é, como instalar, modos company e personal, os comandos do qg e como passar o contexto para a IA.">
 <title>Guia do qg</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -271,7 +271,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
     <li><a href="#modos">Qual modo escolher</a></li>
     <li><a href="#depois">Instalei, e agora?</a></li>
     <li><a href="#fluxos">Fluxos do dia a dia</a></li>
-    <li><a href="#comandos">Os 17 comandos</a></li>
+    <li><a href="#comandos">Os 18 comandos</a></li>
     <li><a href="#ia">Contexto para a IA</a></li>
     <li><a href="#config">Configuração</a></li>
     <li><a href="#problemas">Problemas comuns</a></li>
@@ -473,8 +473,8 @@ function qg { node "$HOME\tooling\quality-gate\scripts\qg.cjs" @args }</pre></di
   <div class="faq">
     <div class="qa"><span class="tag no">NÃO</span><h3>Tenho que usar IA?</h3><p>Não. Todas as checagens são determinísticas: rodam igual sempre, sem modelo nenhum. A IA é opcional e entra só se você quiser que ela <b>corrija</b> o que o gate apontou (seção 5).</p></div>
     <div class="qa"><span class="tag opt">AUTOMÁTICO</span><h3>O que muda no meu trabalho?</h3><p>Quase nada. Você programa normal. No push, o hook roda <code>qg pr</code>; no PR, o GitHub Actions roda o mesmo gate. Se algo reprovar, o terminal ou o PR mostram o quê.</p></div>
-    <div class="qa"><span class="tag yes">3 COMANDOS</span><h3>Tenho um PR pronto. O que eu rodo?</h3><p><code>qg pr</code> valida tudo localmente, <code>qg diff</code> mostra a cobertura das linhas novas e <code>qg newcode</code> mostra problemas de lint só no que você mudou. Com o PR aberto, <code>qg babysit</code> diz o próximo passo.</p></div>
-    <div class="qa"><span class="tag opt">SÓ OBSERVA</span><h3>Se eu deixar rodando, ele faz o quê?</h3><p><code>qg dashboard</code> fica aberto no terminal mostrando cobertura, CI e o PR, e atualiza com <kbd>r</kbd>. Ele <b>não corrige nada</b> sozinho. Quem corrige e faz push em loop é você ou um agente de IA.</p></div>
+    <div class="qa"><span class="tag yes">3 COMANDOS</span><h3>Tenho um PR pronto. O que eu rodo?</h3><p><code>qg pr</code> valida tudo localmente, <code>qg diff</code> mostra a cobertura das linhas novas (JS/TS e diff coverage em Python via coverage.xml) e <code>qg newcode</code> mostra problemas de lint só no que você mudou. Com o PR aberto, <code>qg babysit</code> diz o próximo passo.</p></div>
+    <div class="qa"><span class="tag opt">SÓ OBSERVA</span><h3>Se eu deixar rodando, ele faz o quê?</h3><p><code>qg dashboard</code> fica aberto no terminal mostrando cobertura, CI, o PR e o último resultado de diff, código novo, segredos e regras de PR, e atualiza com <kbd>r</kbd>. Ele <b>não corrige nada</b> sozinho. Quem corrige e faz push em loop é você ou um agente de IA.</p></div>
     <div class="qa"><span class="tag opt">SE QUISER</span><h3>Preciso mandar o resultado para a IA?</h3><p>Só se quiser que ela resolva. O gate grava tudo em arquivos JSON e SARIF, e a seção 5 tem prompts prontos para Claude Code, Codex, Copilot ou qualquer outra IA.</p></div>
     <div class="qa"><span class="tag no">NÃO</span><h3>Vai quebrar meu CI no primeiro dia?</h3><p>Não por cobertura: o baseline é a foto de hoje, então o gate só reprova se piorar. Checks novos como <code>newcode</code> nascem em modo <b>advisory</b> (avisam, não bloqueiam) até você mudar a policy.</p></div>
   </div>
@@ -549,7 +549,7 @@ function qg { node "$HOME\tooling\quality-gate\scripts\qg.cjs" @args }</pre></di
 <!-- 4 -->
 <section id="comandos">
   <span class="eyebrow">Referência</span>
-  <h2>Os 17 comandos</h2>
+  <h2>Os 18 comandos</h2>
   <p class="lead">Rode <code>qg</code> sozinho para abrir o menu e escolher pela tecla, ou chame direto: <code>qg &lt;comando&gt; [argumentos]</code>. <code>qg help &lt;comando&gt;</code> mostra os detalhes no terminal.</p>
   <div class="exits">
     <div class="exit"><b style="color:var(--ok)">0</b>passou</div>
@@ -670,10 +670,23 @@ Este projeto usa o Quality Gate. Comando: `qg` (ou `node scripts/qg.cjs`).
       <tr><td><code>ci.diffCoverage</code></td><td><code>minPercentage</code> das linhas novas cobertas (padrão 90) e se bloqueia.</td></tr>
       <tr><td><code>ci.newCodeFindings</code></td><td><code>advisory</code> (avisa) ou <code>block</code> (reprova) para <code>qg newcode</code> e <code>qg newdup</code>.</td></tr>
       <tr><td><code>ci.prSize</code></td><td>Limite de linhas alteradas num PR.</td></tr>
+      <tr><td><code>ci.prRules</code></td><td>Regras de PR do repo, sem executar código: mudou <code>src/</code> sem teste, <code>package.json</code> sem lockfile, caminho proibido, PR grande, título fora do padrão, corpo vazio, label faltando. <code>warn</code> avisa; <code>fail</code> reprova. Teste local: <code>qg rules</code>.</td></tr>
       <tr><td><code>secretScan.entropy</code></td><td><code>false</code> desliga os avisos de alta entropia e base64.</td></tr>
       <tr><td><code>install</code></td><td>Opções do último <code>qg init</code> (modo, branches, runner). Rodar o init de novo reaproveita.</td></tr>
     </tbody>
   </table></div>
+
+  <h3>Regras de PR</h3>
+  <p>Cada regra dispara quando todas as condições valem. <code>**</code> atravessa pastas e o padrão vale para o caminho a partir da raiz.</p>
+  <div class="code"><pre>"prRules": [
+  { "id": "src-sem-teste", "level": "warn", "message": "Mudou src/ sem teste",
+    "whenChanged": ["src/**"], "requireChanged": ["**/*.test.*"] },
+  { "id": "lockfile", "level": "fail", "message": "package.json sem lockfile",
+    "whenChanged": ["package.json"], "requireChanged": ["package-lock.json"] },
+  { "id": "dist", "level": "fail", "message": "dist/ é gerado", "forbidChanged": ["dist/**"] },
+  { "id": "pr-grande", "level": "warn", "message": "PR grande", "maxLines": 600 },
+  { "id": "descricao", "level": "warn", "message": "Descreva o PR", "bodyRequired": true }
+]</pre></div>
 
   <h3>Variáveis de ambiente</h3>
   <div class="tbl"><table>
@@ -724,12 +737,13 @@ Este projeto usa o Quality Gate. Comando: `qg` (ou `node scripts/qg.cjs`).
 const CMDS=[
  {n:'pr',k:'p',g:'v',t:'Validação do PR',d:'Roda a validação completa que o CI vai rodar: instala dependências, lint, testes, build, ratchet e segredos.',w:'Antes de cada push, ou quando o CI reprovou e você quer reproduzir.',r:'Grava .quality-gate/reports/local-validation.json (com --staged não grava).',x:['qg pr','qg pr --staged   # só arquivos em stage, rápido']},
  {n:'coverage',k:'c',g:'v',t:'Ratchet',d:'Compara a cobertura e o tamanho dos arquivos com scripts/baseline.json. Reprova se algo piorou.',w:'Quando o ratchet reprovou e você quer ver qual arquivo caiu.',r:'Lê coverage/ (rode os testes com cobertura antes). --sarif grava as regressões.',x:['qg coverage','qg coverage update   # aceita os números atuais','qg coverage check --sarif .quality-gate/reports/ratchet.sarif'],s:true},
- {n:'diff',k:'d',g:'v',t:'Cobertura do diff',d:'Cobertura só das linhas que você mudou, contra a branch base. Mostra as linhas sem teste.',w:'Para saber exatamente onde escrever teste num PR.',r:'Lê coverage/lcov.info e o git diff.',x:['qg diff','qg diff --base origin/main']},
- {n:'newcode',k:'l',g:'v',t:'Código novo',d:'Achados do ESLint só nas linhas que o PR adicionou. Código antigo nunca conta.',w:'Para limpar o PR sem ter que arrumar o projeto inteiro.',r:'Lê o git diff e roda o ESLint do projeto. Modo em ci.newCodeFindings.',x:['qg newcode','qg newcode --base origin/main --json','qg newcode --strict   # bloqueia mesmo em advisory'],j:true},
+ {n:'diff',k:'d',g:'v',t:'Cobertura do diff',d:'Cobertura só das linhas que você mudou, contra a branch base. Mostra as linhas sem teste. JS/TS e Python.',w:'Para saber exatamente onde escrever teste num PR.',r:'Lê LCOV (coverage/lcov.info) ou Cobertura XML do Python (coverage.xml, coverage/coverage.xml, coverage/cobertura-coverage.xml) e o git diff. --coverage escolhe o arquivo.',x:['qg diff','qg diff --base origin/main','qg diff --coverage coverage.xml']},
+ {n:'newcode',k:'l',g:'v',t:'Código novo',d:'Achados do ESLint (JS e TS), do ruff (Python) e de qualquer SARIF só nas linhas que o PR adicionou. Código antigo nunca conta.',w:'Para limpar o PR sem ter que arrumar o projeto inteiro.',r:'Lê o git diff, roda o ESLint e o ruff do projeto (sem ruff, pula com aviso) e lê os SARIF de --sarif. Modo em ci.newCodeFindings.',x:['qg newcode','qg newcode --base origin/main --json','qg newcode --sarif semgrep.sarif','qg newcode --strict   # bloqueia mesmo em advisory'],j:true},
  {n:'newdup',k:'u',g:'v',t:'Duplicação nova',d:'Blocos copiados e colados (jscpd) que envolvem linhas novas do PR.',w:'Quando o PR repete código que já existe.',r:'Roda o jscpd do projeto; sem jscpd, pula com aviso.',x:['qg newdup','qg newdup --strict']},
- {n:'secrets',k:'s',g:'v',t:'Segredos',d:'Procura chaves, tokens e senhas. Reprova só em achado novo; os aceitos ficam no baseline (só a impressão digital). Alta entropia e base64 saem como aviso.',w:'Antes de subir, e sempre que o CI acusar segredo.',r:'Lê o repo, o diff ou o histórico. qg:allow no fim da linha ignora aquela linha.',x:['qg secrets --all','qg secrets --diff','qg secrets --update-baseline','qg secrets --all --sarif .quality-gate/reports/secrets.sarif'],s:true},
+ {n:'secrets',k:'s',g:'v',t:'Segredos',d:'Procura chaves, tokens e senhas com 73 regras (GitHub, AWS, Slack, Stripe, OpenAI, npm e outras). Reprova só em achado novo; os aceitos ficam no baseline (só a impressão digital). Alta entropia e base64 saem como aviso. --verify (opcional) pergunta ao provedor se a credencial ainda vale.',w:'Antes de subir, e sempre que o CI acusar segredo.',r:'Lê o repo, o diff ou o histórico. qg:allow no fim da linha ignora aquela linha. Só com --verify faz pedidos de rede: a credencial vai só para o provedor dela e nunca é impressa.',x:['qg secrets --all','qg secrets --diff','qg secrets --update-baseline','qg secrets --all --sarif .quality-gate/reports/secrets.sarif','qg secrets --verify   # ativo vira crítico: revogue'],s:true},
  {n:'commits',k:'m',g:'v',t:'Commits',d:'Confere se as mensagens seguem Conventional Commits (feat:, fix:, docs: …) e o tamanho do título.',w:'Antes de abrir o PR, se o projeto exige o padrão.',r:'Lê o git log.',x:['qg commits']},
- {n:'dashboard',k:'v',g:'p',t:'Painel ao vivo',d:'Painel no terminal com ratchet, CI da branch base e o PR atual. Teclas: r atualiza, h abre o HTML, q sai.',w:'Para deixar aberto num canto enquanto trabalha. Só observa.',r:'Lê coverage/, o snapshot do PR e o GitHub.',x:['qg dashboard']},
+ {n:'rules',k:'r',g:'v',t:'Regras de PR',d:'Regras do próprio repo em ci.prRules, sem executar código: mudou src/ sem teste, package.json sem lockfile, caminho proibido, PR grande, título fora do padrão, corpo vazio, label faltando. fail reprova; warn só avisa.',w:'Antes de abrir o PR, se o repo tem regras próprias.',r:'Lê a policy, o git diff e o PR pelo gh (sem gh, pula título, corpo e labels com aviso). Sem prRules: SKIPPED.',x:['qg rules','qg rules --base origin/main --json','qg rules --sarif .quality-gate/reports/pr-rules.sarif'],j:true,s:true},
+ {n:'dashboard',k:'v',g:'p',t:'Painel ao vivo',d:'Painel no terminal com ratchet, CI da branch base, o PR atual e o último resultado de cada ferramenta: cobertura do diff por linguagem (LCOV/Cobertura), código novo por ferramenta, segredos (regras e --verify) e regras de PR. Teclas: r atualiza, h abre o HTML, q sai.',w:'Para deixar aberto num canto enquanto trabalha. Só observa.',r:'Lê coverage/, o snapshot do PR, o GitHub e os relatórios de .quality-gate/reports/ (gravados por qg diff, newcode, secrets e rules).',x:['qg dashboard']},
  {n:'html',k:'h',g:'p',t:'Painel HTML',d:'A mesma visão do painel, gerada em HTML e aberta no navegador.',w:'Para mostrar a alguém ou ver com mais espaço.',r:'Grava .quality-gate/reports/dashboard.html (ignorado pelo git).',x:['qg html']},
  {n:'snapshot',k:'n',g:'p',t:'Snapshot do PR',d:'Fotografa o estado do PR desta branch: checks, revisões e o que está bloqueando.',w:'Para saber o que falta para o merge, ou para dar contexto a uma IA.',r:'Grava .quality-gate/reports/pr-snapshot.json.',x:['qg snapshot','qg snapshot --pr 5']},
  {n:'babysit',k:'b',g:'p',t:'Babysit do PR',d:'Um ciclo de diagnóstico: CI, revisões, bloqueios e o próximo passo sugerido. O loop contínuo (corrigir, push, esperar) é do agente, com a skill babysit-pr.',w:'Num PR aberto, para saber o que fazer agora.',r:'Lê o PR no GitHub. Sem número, usa o PR da branch atual.',x:['qg babysit','qg babysit 7','qg babysit --json'],j:true},

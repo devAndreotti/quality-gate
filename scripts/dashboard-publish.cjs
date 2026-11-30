@@ -14,7 +14,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { collectState, parseRepoSlug } = require('./dashboard.cjs');
+const { collectState, parseRepoSlug, toolSummaries } = require('./dashboard.cjs');
 const { PAGE_CSS, assertNotTracked } = require('./lib/html-theme.cjs');
 const { queueMessage } = require('./lib/queue-alert.cjs');
 
@@ -162,6 +162,30 @@ function renderCards(state) {
     .join('\n');
 }
 
+// Um cartão por ferramenta (diff, código novo, segredos, regras de PR), no estilo dos do topo,
+// com os detalhes embaixo. tone warn usa a cor de "running" (amarelo), como no resto da página.
+function renderTools(tools, root) {
+  const cards = toolSummaries(tools)
+    .map((s) => {
+      const cls = s.tone === 'warn' ? 'running' : s.tone;
+      const details = s.details
+        .map(
+          (d) =>
+            `<li class="${d.tone === 'warn' ? 'warn' : d.tone}">${escapeHtml(scrubPaths(d.text, root))}</li>`,
+        )
+        .join('');
+      return (
+        `<div class="card ${cls}"><div class="card-title">${escapeHtml(s.title)}</div>` +
+        `<div class="card-value">${escapeHtml(s.value)}</div>` +
+        `<div class="muted">${escapeHtml(scrubPaths(s.caption, root))}</div>` +
+        (details ? `<ul class="details">${details}</ul>` : '') +
+        '</div>'
+      );
+    })
+    .join('\n');
+  return `<div class="cards tools">\n${cards}\n</div>`;
+}
+
 function buildHtml(state, root) {
   const generatedAt = state.now instanceof Date ? state.now : new Date();
   const base = state.base || 'main';
@@ -196,6 +220,10 @@ ${renderChecks(state.checks, base, state.queue)}
 
 <section><h2>PR · último snapshot</h2>
 ${renderSnapshot(state.snapshot, root)}
+</section>
+
+<section><h2>Ferramentas · último relatório</h2>
+${renderTools(state.tools, root)}
 </section>
 
 <footer>gerado em ${escapeHtml(generatedAt.toLocaleString('pt-BR'))} · token de API: ${escapeHtml(state.tokenEnv)} · <code>qg html</code> atualiza</footer>
@@ -267,5 +295,6 @@ module.exports = {
   publishDashboard,
   renderCards,
   renderChecks,
+  renderTools,
   scrubPaths,
 };

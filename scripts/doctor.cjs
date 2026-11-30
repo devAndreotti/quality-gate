@@ -12,6 +12,9 @@ const path = require('node:path');
 
 const { buildSpawnInvocation } = require('./local-validate.cjs');
 const { detectPackageManager } = require('./lib/package-manager.cjs');
+const { DEFAULT_COVERAGE_FILES } = require('./diff-coverage-gate.cjs');
+const { detectCoverageFormat } = require('./lib/diff-coverage.cjs');
+const { SECRET_PATTERNS } = require('./lib/secret-rules.cjs');
 
 const {
   POLICY_PATH,
@@ -321,6 +324,28 @@ function checkBaseline(root) {
   };
 }
 
+const COVERAGE_FORMATS = { lcov: 'LCOV', cobertura: 'Cobertura' };
+
+// Informativo (sempre ok): o que as ferramentas do gate vão usar neste projeto.
+function checkTools(root, policy) {
+  const rules = policy?.ci?.prRules;
+  const coverage = DEFAULT_COVERAGE_FILES.filter((file) => fs.existsSync(path.join(root, file))).map(
+    (file) => {
+      const format = detectCoverageFormat(readText(root, file));
+      return `${file} (${COVERAGE_FORMATS[format] || 'desconhecido'})`;
+    },
+  );
+  return {
+    level: 'ok',
+    name: 'Ferramentas',
+    detail: [
+      `segredos: ${SECRET_PATTERNS.length} regras`,
+      `regras de PR: ${Array.isArray(rules) && rules.length ? rules.length : 'nenhuma em ci.prRules'}`,
+      `cobertura: ${coverage.length ? coverage.join(', ') : 'nenhum relatório ainda'}`,
+    ].join(' · '),
+  };
+}
+
 function checkModuleMode(root) {
   const packagePath = path.join(root, 'package.json');
   const packageJson = fs.existsSync(packagePath) ? JSON.parse(fs.readFileSync(packagePath, 'utf8')) : null;
@@ -474,6 +499,7 @@ function analyzeQualityGate(options = {}) {
     safeCheck('Dry-run de scripts mutaveis', () => checkDryRunSupport(root)),
     safeCheck('TUI rico (ink)', () => checkRichTui(root)),
     safeCheck('Gerenciador de pacotes', () => checkPackageManager(root, options.runPackageManager)),
+    safeCheck('Ferramentas', () => checkTools(root, policy)),
   );
   if (options.release) {
     checks.push(checkReleaseReadiness(checks));
@@ -560,6 +586,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  checkTools,
   checkPackageManager,
   defaultRunPackageManager,
   renderReport,

@@ -215,6 +215,12 @@ test('policy lib validates policies, catches schema errors and handles state', (
     ),
   );
   assert.deepEqual(validatePolicy({ ...validPolicy, secretScan: { entropy: false } }), []);
+  const badRules = validatePolicy({
+    ...validPolicy,
+    ci: { ...validPolicy.ci, prRules: [{ id: 'x', level: 'block', message: 'm', titlePattern: '(' }] },
+  }).join('\n');
+  assert.match(badRules, /ci\.prRules\[0\]\.level precisa ser warn ou fail/);
+  assert.match(badRules, /ci\.prRules\[0\]\.titlePattern regex invalida/);
 
   fs.mkdirSync(path.join(root, '.quality-gate'), { recursive: true });
   fs.writeFileSync(path.join(root, '.quality-gate/policy.json'), JSON.stringify(badPolicy));
