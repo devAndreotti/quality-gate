@@ -28,6 +28,33 @@ function policyHash(policy) {
   return crypto.createHash('sha256').update(canonicalJson(policy)).digest('hex');
 }
 
+const MUTATION_MODES = ['advisory', 'block'];
+const TEST_FIRST_MODES = ['off', 'advisory', 'block'];
+const MUTATION_DEFAULTS = { mode: 'advisory', minScore: 60 };
+
+// Verificação independente (spec 012): ci.mutation e ci.testFirst, ambos opcionais.
+function validateIndependentChecks(ci) {
+  const errors = [];
+  const mutation = ci?.mutation;
+  if (mutation != null) {
+    if (typeof mutation !== 'object' || Array.isArray(mutation)) {
+      errors.push('ci.mutation precisa ser objeto { mode, minScore }');
+    } else {
+      const unknown = Object.keys(mutation).filter((key) => !['mode', 'minScore'].includes(key));
+      if (unknown.length) errors.push(`ci.mutation: chave desconhecida ${unknown.join(', ')}`);
+      if (mutation.mode != null && !MUTATION_MODES.includes(mutation.mode))
+        errors.push('ci.mutation.mode precisa ser advisory ou block');
+      const score = mutation.minScore;
+      if (score != null && !(typeof score === 'number' && score >= 0 && score <= 100))
+        errors.push('ci.mutation.minScore precisa ser número entre 0 e 100');
+    }
+  }
+  if (ci?.testFirst != null && !TEST_FIRST_MODES.includes(ci.testFirst)) {
+    errors.push('ci.testFirst precisa ser off, advisory ou block');
+  }
+  return errors;
+}
+
 function validatePolicy(policy) {
   const errors = [];
 
@@ -136,12 +163,30 @@ function validatePolicy(policy) {
   }
 
   errors.push(...validatePrRules(policy?.ci?.prRules));
+  errors.push(...validateIndependentChecks(policy?.ci));
 
   if (policy?.secretScan?.entropy != null && typeof policy.secretScan.entropy !== 'boolean') {
     errors.push('secretScan.entropy precisa ser boolean');
   }
 
   return errors;
+}
+
+// policy.json do projeto sem validar (scripts que só leem uma chave). Sem arquivo: null.
+// JSON quebrado vira exceção: config errada nunca vira "padrão".
+function readProjectPolicy(root, readFile = fs.readFileSync) {
+  let text;
+  try {
+    text = readFile(path.join(root, POLICY_PATH), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${POLICY_PATH} inválida: ${err.message}`, { cause: err });
+  }
 }
 
 function loadPolicy(root) {
@@ -177,13 +222,18 @@ function writeState(root, state) {
 }
 
 module.exports = {
+  MUTATION_DEFAULTS,
+  MUTATION_MODES,
   POLICY_PATH,
+  TEST_FIRST_MODES,
   SCHEMA_PATH,
   STATE_PATH,
   buildState,
   hasPolicyFiles,
   loadPolicy,
   policyHash,
+  readProjectPolicy,
+  validateIndependentChecks,
   validatePolicy,
   writeState,
 };

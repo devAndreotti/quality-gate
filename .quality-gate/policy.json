@@ -43,7 +43,12 @@
       "maxChangedLines": 800,
       "blockOnFailure": false
     },
-    "newCodeFindings": "advisory"
+    "newCodeFindings": "advisory",
+    "mutation": {
+      "mode": "advisory",
+      "minScore": 60
+    },
+    "testFirst": "off"
   },
   "bootstrap": {
     "license": {

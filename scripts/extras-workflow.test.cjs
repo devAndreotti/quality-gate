@@ -86,3 +86,29 @@ test('qg init company grava quality-extras.yml do template (yarn, sem npm ci); p
   assert.doesNotMatch(personal, /stryker\.pilot|deploy-pages/);
   assert.match(personal, /npx --no-install stryker run stryker\.config\.mjs/);
 });
+
+test('mutação: ci.mutation block tira o continue-on-error e roda o mutation-gate no PR (spec 012)', () => {
+  const advisory = extras('npm', { strykerConfig: 'stryker.config.mjs' });
+  assert.match(advisory, /name: Mutação incremental \(advisory\)\n(?:.*\n){1,6} {4}continue-on-error: true/);
+  assert.match(advisory, /--reporters clear-text,json/);
+  assert.match(
+    advisory,
+    /if: github\.event_name == 'pull_request'\n {8}run: \|\n(?:.*\n)+? {10}node scripts\/mutation-gate\.cjs --report reports\/mutation\/mutation\.json --base "\$BASE"/,
+  );
+  const block = extras('npm', {
+    strykerConfig: 'stryker.config.mjs',
+    mutation: { mode: 'block', minScore: 70 },
+  });
+  assert.match(block, /name: Mutação incremental \(block\)/);
+  assert.doesNotMatch(block.split('  mutation:')[1], /continue-on-error/);
+  const sub = nodeExtrasWorkflow('app', {
+    packageManager: 'npm',
+    commands: shellCommands('npm'),
+    strykerConfig: 'stryker.config.mjs',
+  });
+  assert.match(
+    sub,
+    /working-directory: \.\n {8}run: \|\n(?:.*\n)+? {10}node scripts\/mutation-gate\.cjs --report app\/reports/,
+  );
+  assert.doesNotMatch(extras('npm'), /mutation-gate/);
+});
