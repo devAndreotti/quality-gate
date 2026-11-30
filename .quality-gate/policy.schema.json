@@ -222,6 +222,79 @@
           },
           "additionalProperties": false
         },
+        "prRules": {
+          "type": "array",
+          "description": "Regras de PR declarativas (scripts/pr-rules.cjs, qg rules). A regra dispara quando todas as condições valem.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "level",
+              "message"
+            ],
+            "minProperties": 4,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "warn",
+                  "fail"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "changed": {
+                "$ref": "#/$defs/prRuleGlobs"
+              },
+              "notChanged": {
+                "$ref": "#/$defs/prRuleGlobs"
+              },
+              "whenChanged": {
+                "$ref": "#/$defs/prRuleGlobs"
+              },
+              "requireChanged": {
+                "$ref": "#/$defs/prRuleGlobs"
+              },
+              "forbidChanged": {
+                "$ref": "#/$defs/prRuleGlobs"
+              },
+              "maxFiles": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxLines": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "titlePattern": {
+                "type": "string",
+                "minLength": 1,
+                "format": "regex"
+              },
+              "bodyRequired": {
+                "const": true
+              },
+              "labelsRequired": {
+                "$ref": "#/$defs/prRuleGlobs"
+              }
+            },
+            "dependentRequired": {
+              "whenChanged": [
+                "requireChanged"
+              ],
+              "requireChanged": [
+                "whenChanged"
+              ]
+            },
+            "additionalProperties": false
+          }
+        },
         "newCodeFindings": {
           "type": "string",
           "enum": [
@@ -483,5 +556,15 @@
       "additionalProperties": false
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "prRuleGlobs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
 }

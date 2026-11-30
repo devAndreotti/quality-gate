@@ -184,6 +184,7 @@ module.exports = {
   EXCLUDED_GLOBS,
   evaluatePrSize,
   formatReport,
+  globToRegExp,
   isExcluded,
   parseArgs,
   parseNumstatZ,

@@ -56,7 +56,7 @@ const GROUPS = [
         name: 'newcode',
         icon: 0xf0c19,
         title: 'Código novo',
-        desc: 'lint só nas linhas novas (ci.newCodeFindings)',
+        desc: 'lint (ESLint, ruff, SARIF) só nas linhas novas (ci.newCodeFindings)',
       },
       {
         key: 'u',
@@ -78,6 +78,13 @@ const GROUPS = [
         icon: 0xf0718,
         title: 'Commits',
         desc: 'mensagens no padrão Conventional Commits',
+      },
+      {
+        key: 'r',
+        name: 'rules',
+        icon: 0xf0756,
+        title: 'Regras de PR',
+        desc: 'regras do repo em ci.prRules (arquivos, título, labels)',
       },
     ],
   },
@@ -214,6 +221,8 @@ const COMMANDS = {
     args: (cwd, extras) => (extras.includes('--base') ? [] : ['--base', `origin/${baseBranch(cwd)}`]),
   },
   commits: { script: 'commit-lint.cjs', args: [] },
+  // Base padrão: --base, BASE_SHA ou origin/<policy.install.branches[0]> (resolvida no script).
+  rules: { script: 'pr-rules.cjs', args: [] },
   fleet: {
     script: 'fleet-github.cjs',
     args: (cwd, extras) =>
@@ -280,6 +289,7 @@ const NEEDS_PROJECT = new Set([
   'diff',
   'newcode',
   'newdup',
+  'rules',
   'doctor',
   'status',
   'fix',
@@ -398,17 +408,19 @@ const DETAILS = {
     ],
   ],
   diff: [
-    'Cobertura só das linhas que mudaram, contra a branch base (policy.install.branches[0]).',
-    'lê coverage/lcov.info e o git diff',
-    ['qg diff', 'qg diff --base origin/main'],
+    'Cobertura só das linhas que mudaram, contra a branch base (policy.install.branches[0]). JS/TS e Python.',
+    'lê LCOV ou Cobertura XML (coverage/lcov.info, coverage.xml, coverage/coverage.xml, coverage/cobertura-coverage.xml; todos os que existirem) e o git diff; formato desconhecido sai com 2',
+    ['qg diff', 'qg diff --base origin/main', 'qg diff --coverage coverage.xml'],
   ],
   newcode: [
-    'Achados de lint (ESLint) só nas linhas que o PR adicionou. Modo em ci.newCodeFindings: advisory (padrão, sai 0) ou block (sai 1).',
-    'lê o git diff e roda o eslint do projeto',
+    'Achados só nas linhas que o PR adicionou, de várias ferramentas, com o nome da ferramenta em cada achado. ESLint nos .js/.cjs/.mjs/.jsx/.ts/.tsx alterados (a config do projeto decide o que é lintado). Ruff nos .py alterados: usa o ruff do .venv/ ou venv/ do projeto (inclusive o criado pelo uv) e, se o pyproject.toml cita ruff ou há ruff.toml, o ruff do PATH; sem ruff, pula com aviso e não falha. --sarif <arquivo> (repetível) filtra o SARIF de qualquer ferramenta (Semgrep, CodeQL, golangci-lint...). Modo em ci.newCodeFindings: advisory (padrão, sai 0) ou block (sai 1).',
+    'lê o git diff, roda o eslint e o ruff do projeto e lê os SARIF passados (caminho relativo à raiz do repo)',
     [
       'qg newcode',
       'qg newcode --base origin/main --json',
       'qg newcode --strict   # bloqueia mesmo com a policy em advisory',
+      'qg newcode --sarif semgrep.sarif',
+      'qg newcode --sarif codeql/csharp.sarif --sarif golangci.sarif --json',
     ],
   ],
   newdup: [
@@ -417,17 +429,28 @@ const DETAILS = {
     ['qg newdup', 'qg newdup --report .quality-gate/reports/jscpd/jscpd-report.json', 'qg newdup --strict'],
   ],
   secrets: [
-    'Procura chaves, tokens e senhas. Falha só em achado novo: os aceitos ficam em .quality-gate/secrets-baseline.json (impressão digital, sem o segredo). Comentário "qg:allow <motivo>" no fim da linha ignora aquela linha. Alta entropia e tokens em base64 saem como aviso (desliga com policy.secretScan.entropy: false).',
-    'lê os arquivos do repo (ou o diff, ou o histórico); --update-baseline grava o baseline; --sarif grava SARIF (qg-secrets)',
+    'Procura chaves, tokens e senhas (73 regras: GitHub, GitLab, AWS, GCP, Azure, Slack, Stripe, OpenAI, Anthropic, Hugging Face, npm, PyPI, Docker Hub, chaves privadas e outras). Falha só em achado novo: os aceitos ficam em .quality-gate/secrets-baseline.json (impressão digital, sem o segredo). Comentário "qg:allow <motivo>" no fim da linha ignora aquela linha. Alta entropia e tokens em base64 saem como aviso (desliga com policy.secretScan.entropy: false). --verify (opcional, nunca no CI gerado) pergunta ao provedor se cada credencial achada ainda vale (GitHub, Slack, Stripe, OpenAI e npm): ativo vira severidade crítica, "revogue agora"; o resto fica inativo ou não verificado. Atenção: --verify manda a credencial para o provedor dela, e para nenhum outro lugar; o valor nunca é impresso nem gravado.',
+    'lê os arquivos do repo (ou o diff, ou o histórico); --update-baseline grava o baseline; --sarif grava SARIF (qg-secrets); só com --verify faz pedidos de rede (um por segredo distinto, timeout de 5 s, sem retry, no máximo --verify-limit, padrão 20)',
     [
       'qg secrets --all',
       'qg secrets --diff',
       'qg secrets --history',
       'qg secrets --update-baseline   # aceita os achados atuais',
       'qg secrets --all --sarif .quality-gate/reports/secrets.sarif',
+      'qg secrets --verify   # manda cada credencial achada ao provedor dela',
+      'qg secrets --verify --verify-limit 5',
     ],
   ],
   commits: ['Valida as mensagens de commit no padrão Conventional Commits.', 'lê o git log', ['qg commits']],
+  rules: [
+    'Avalia as regras declarativas de policy.ci.prRules contra o diff da branch base: arquivos alterados (changed, notChanged, whenChanged + requireChanged, forbidChanged), maxFiles, maxLines e, com PR, titlePattern, bodyRequired e labelsRequired. Nenhum código do projeto é executado. Regra fail que dispara sai com 1; warn só avisa; regra ou regex inválida sai com 2. Sem prRules: SKIPPED.',
+    'lê .quality-gate/policy.json, o git diff e o PR pelo gh pr view (sem gh, pula as regras de título, corpo e labels com aviso)',
+    [
+      'qg rules',
+      'qg rules --base origin/main --json',
+      'qg rules --sarif .quality-gate/reports/pr-rules.sarif',
+    ],
+  ],
   dashboard: [
     'Painel ao vivo no terminal: ratchet, CI da branch base e PR. Teclas: r atualiza, h abre o HTML, q sai.',
     'lê coverage/, o snapshot do PR e o GitHub (gh)',

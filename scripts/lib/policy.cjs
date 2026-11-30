@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { validatePrRules } = require('../pr-rules.cjs');
 
 const POLICY_PATH = '.quality-gate/policy.json';
 const SCHEMA_PATH = '.quality-gate/policy.schema.json';
@@ -133,6 +134,8 @@ function validatePolicy(policy) {
       errors.push('localValidation.pytestBasetempPattern precisa ser string');
     }
   }
+
+  errors.push(...validatePrRules(policy?.ci?.prRules));
 
   if (policy?.secretScan?.entropy != null && typeof policy.secretScan.entropy !== 'boolean') {
     errors.push('secretScan.entropy precisa ser boolean');
