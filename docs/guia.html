@@ -190,6 +190,23 @@ td.o{color:var(--warn);font-size:13px;white-space:normal!important}
 .why{display:inline-flex;align-items:center;gap:5px;font:inherit;color:inherit;background:none;border:0;border-bottom:1px dashed currentColor;padding:0 0 1px;cursor:help}
 .why:hover,.why:focus-visible{color:var(--fg)}
 #tip{position:fixed;z-index:20;max-width:300px;padding:10px 12px;border-radius:9px;background:var(--panel-2);color:var(--fg);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.35);font:13.5px/1.5 var(--f-body);text-align:left;white-space:normal;pointer-events:none}
+.guard{border:1px solid color-mix(in srgb,var(--ember) 40%,var(--line));border-radius:14px;padding:22px;display:grid;gap:16px;background:linear-gradient(var(--ember-soft),var(--ember-soft)),var(--panel);scroll-margin-top:24px}
+.guard-head{display:flex;gap:14px;align-items:flex-start}
+.guard-head svg{flex:none;color:var(--ember);margin-top:2px}
+.guard-head div{display:grid;gap:6px}
+.guard-head p{color:var(--fg);font-size:15px}
+.guard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.gcard{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:16px 18px;display:grid;gap:8px;align-content:start;min-width:0}
+.gcard .tag{justify-self:start}
+.gcard h4{margin:0;font:600 16px var(--f-display)}
+.gcard p,.gcard li{color:var(--muted);font-size:14.5px}
+.gcard ul{margin:0;padding-left:18px;display:grid;gap:4px}
+.gnote{color:var(--muted);font-size:14px}
+.wizard{margin:0;padding:0;list-style:none;counter-reset:wz;display:grid;gap:6px}
+.wizard li{counter-increment:wz;display:grid;grid-template-columns:26px minmax(0,170px) minmax(0,1fr);gap:10px;align-items:baseline;padding:8px 12px;border-radius:8px;background:var(--panel);border:1px solid var(--line);font-size:14px}
+.wizard li::before{content:counter(wz);font:600 12px var(--f-mono);color:var(--ember)}
+.wizard li span{color:var(--muted)}
+@media (max-width: 560px){.wizard li{grid-template-columns:22px minmax(0,1fr)}.wizard li span{grid-column:2}}
 .shot{border-radius:12px;border:1px solid var(--line);overflow:hidden;background:var(--code-bg)}
 .shot img{display:block;width:100%;height:auto}
 .shot figcaption{font-size:13px;color:var(--muted);background:var(--panel);padding:8px 14px;border-top:1px solid var(--line)}
@@ -221,7 +238,7 @@ footer .fnote{grid-column:1/-1;color:var(--dim)}
   .rail li a{white-space:nowrap;padding:6px 9px}
   .theme{margin:0;flex:none}
   main{padding-left:0;gap:64px}
-  .faq,.cmds,.modes,.two,.modecards{grid-template-columns:minmax(0,1fr)}
+  .guard-grid,.faq,.cmds,.modes,.two,.modecards{grid-template-columns:minmax(0,1fr)}
   .file,.tr{grid-template-columns:minmax(0,1fr);gap:4px}
   .hero{padding:22px}
   .track{padding:0 16px 18px 26px}
@@ -313,11 +330,22 @@ function qg { node "$HOME\tooling\quality-gate\scripts\qg.cjs" @args }</pre></di
 
     <div class="step"><div>
       <h3>Instale no seu projeto</h3>
-      <p>Entre na raiz do repositório e rode o <code>init</code>. Comece pelo <code>--dry-run</code> para ver o que vai ser criado. <b>company</b> (padrão) instala o gate e os extras locais; <b>personal</b> traz também CodeQL, Semgrep, Scorecard, a skill de IA em <code>.codex/</code> e, com <code>--sonar</code>, o SonarCloud.</p>
+      <p>Entre na raiz do repositório e rode <code>qg init</code> sem opções. Ele vira um assistente: mostra o que detectou (stack, gerenciador de pacotes, branch) e faz 7 perguntas, cada uma com uma linha explicando a escolha e o padrão já marcado. Enter aceita o padrão. No fim mostra o plano e só grava depois do seu <b>s</b>.</p>
       <div class="code"><pre><span class="p">$</span> cd meu-projeto
-<span class="p">$</span> qg init --dry-run              <span class="c"># só mostra o plano</span>
-<span class="p">$</span> qg init --branches main        <span class="c"># modo company</span>
-<span class="p">$</span> qg init --mode personal --skip-github   <span class="c"># ou o modo personal</span></pre></div>
+<span class="p">$</span> qg init</pre></div>
+      <ol class="wizard">
+        <li><b>Modo</b><span>company para repo de cliente ou empresa; personal para repo seu.</span></li>
+        <li><b>Branches</b><span>A primeira é a base dos PRs (usada por <code>qg diff</code> e pelo painel).</span></li>
+        <li><b>Agentes de IA</b><span>Claude Code, Codex e/ou Copilot: ensina o agente a acompanhar o PR até o gate passar.</span></li>
+        <li><b>Dependabot</b><span>PRs semanais de atualização das dependências e das actions.</span></li>
+        <li><b>SonarCloud</b><span>Só no personal. Precisa de conta e do secret <code>SONAR_TOKEN</code>.</span></li>
+        <li><b>Proteger a branch</b><span>Só no personal. <a href="#protecao">O que é</a>; precisa de token de admin.</span></li>
+        <li><b>Scripts experimentais</b><span>Fora do núcleo; nenhum workflow usa.</span></li>
+      </ol>
+      <p>Para automatizar (CI, script ou agente de IA), passe as escolhas como opções. Com qualquer opção de escolha, ou <code>--yes</code>, ele não pergunta nada:</p>
+      <div class="code"><pre><span class="p">$</span> qg init --dry-run                       <span class="c"># só mostra o plano</span>
+<span class="p">$</span> qg init --branches main --yes           <span class="c"># company, sem perguntas</span>
+<span class="p">$</span> qg init --mode personal --agents claude,codex --skip-github</pre></div>
       <p>Na dúvida, comece pelo company. A seção <a href="#modos">Qual modo escolher</a> compara os dois.</p>
     </div></div>
 
@@ -377,10 +405,11 @@ function qg { node "$HOME\tooling\quality-gate\scripts\qg.cjs" @args }</pre></di
       <tr><td>CodeQL, Semgrep, OpenSSF Scorecard, secret scan e Dependency Review</td><td class="n"><button type="button" class="why" data-why="Eles publicam no code scanning e no dependency graph do GitHub. Em repositório privado isso exige o GitHub Advanced Security, pago por organização. Sem ele, os jobs falham." aria-label="Por que não: Eles publicam no code scanning e no dependency graph do GitHub. Em repositório privado isso exige o GitHub Advanced Security, pago por organização. Sem ele, os jobs falham.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="y">sim</td></tr>
       <tr><td>Quality Extras: lint e duplicação no código novo, dependências novas e mutação incremental (Stryker, se o projeto tiver). Só em projetos Node</td><td class="y">sim</td><td class="y">sim</td></tr>
       <tr><td>AI review, Flaky detect e Release Provenance</td><td class="n"><button type="button" class="why" data-why="O AI review precisa de uma chave de provedor de IA e envia trechos do código para fora. O Release Provenance pede permissão de attestations (id-token), e o Flaky detect roda a suíte várias vezes, gastando minutos do Actions. Empresas costumam restringir as três coisas." aria-label="Por que não: O AI review precisa de uma chave de provedor de IA e envia trechos do código para fora. O Release Provenance pede permissão de attestations (id-token), e o Flaky detect roda a suíte várias vezes, gastando minutos do Actions. Empresas costumam restringir as três coisas.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="y">sim</td></tr>
-      <tr><td>Skill <code>babysit-pr</code> em <code>.codex/skills/</code> (pule com <code>--skip-codex</code>)</td><td class="n"><button type="button" class="why" data-why="É um arquivo de agente de IA dentro do repositório. Em empresa, ferramentas de IA costumam ter regra própria. Se for permitido, copie a pasta à mão." aria-label="Por que não: É um arquivo de agente de IA dentro do repositório. Em empresa, ferramentas de IA costumam ter regra própria. Se for permitido, copie a pasta à mão.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="y">sim</td></tr>
-      <tr><td><code>VERSION</code>, <code>CHANGELOG.md</code>, <code>dependabot.yml</code>, e <code>copilot-instructions.md</code>, só se ainda não existirem</td><td class="n"><button type="button" class="why" data-why="São arquivos do próprio projeto. O company não cria nem altera nada que pertença ao projeto, só os arquivos do gate." aria-label="Por que não: São arquivos do próprio projeto. O company não cria nem altera nada que pertença ao projeto, só os arquivos do gate.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="y">sim</td></tr>
+      <tr><td>Skill <code>babysit-pr</code> para agentes de IA (<code>--agents</code>): <code>.claude/skills/</code>, <code>.codex/skills/</code> e/ou um bloco no <code>copilot-instructions.md</code></td><td class="o">com <code>--agents</code></td><td class="y">claude, codex</td></tr>
+      <tr><td><code>dependabot.yml</code> para o gerenciador do projeto e as actions, só se ainda não existir</td><td class="o">com <code>--dependabot</code></td><td class="y">sim</td></tr>
+      <tr><td><code>VERSION</code> e <code>CHANGELOG.md</code>, só se ainda não existirem</td><td class="n"><button type="button" class="why" data-why="São arquivos do próprio projeto, com convenção de cada time (tags, release-please, outro changelog). O company não cria nem altera nada que pertença ao projeto, só os arquivos do gate." aria-label="Por que não: São arquivos do próprio projeto, com convenção de cada time (tags, release-please, outro changelog). O company não cria nem altera nada que pertença ao projeto, só os arquivos do gate.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="y">sim</td></tr>
       <tr><td>SonarCloud (<code>sonar-project.properties</code> e job no workflow)</td><td class="n"><button type="button" class="why" data-why="Precisa de conta no SonarCloud e de um token salvo como secret do repositório." aria-label="Por que não: Precisa de conta no SonarCloud e de um token salvo como secret do repositório.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="o">com <code>--sonar</code></td></tr>
-      <tr><td>Ruleset de PR e proteção da branch no GitHub</td><td class="n"><button type="button" class="why" data-why="Muda configurações do repositório no GitHub e exige token de administrador. Em empresa, isso é decisão do dono do repositório." aria-label="Por que não: Muda configurações do repositório no GitHub e exige token de administrador. Em empresa, isso é decisão do dono do repositório.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="o">com token (<code>--skip-github</code> pula)</td></tr>
+      <tr><td>Ruleset "PR obrigatório" e proteção da branch no GitHub (<a href="#protecao">o que é</a>)</td><td class="n"><button type="button" class="why" data-why="Muda as regras do repositório no GitHub e exige token de administrador. Em empresa, isso é decisão do dono do repositório, não de quem instala uma ferramenta. Ative à mão em Settings → Rules se quiser." aria-label="Por que não: Muda as regras do repositório no GitHub e exige token de administrador. Em empresa, isso é decisão do dono do repositório, não de quem instala uma ferramenta. Ative à mão em Settings → Rules se quiser.">não <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></td><td class="o">com token (<code>--skip-github</code> pula)</td></tr>
     </tbody>
   </table></div>
 
@@ -388,6 +417,9 @@ function qg { node "$HOME\tooling\quality-gate\scripts\qg.cjs" @args }</pre></di
   <div class="tbl"><table>
     <thead><tr><th>Opção</th><th>Efeito</th></tr></thead>
     <tbody>
+      <tr><td><code>--agents claude,codex,copilot</code></td><td>Para quais agentes de IA instalar a skill <code>babysit-pr</code>. <code>none</code> para nenhum. Padrão: <code>claude,codex</code> no personal, <code>none</code> no company. Agente tirado da lista fica no projeto, mas para de ser atualizado.</td></tr>
+      <tr><td><code>--dependabot</code> / <code>--no-dependabot</code></td><td>Cria (ou não) o <code>.github/dependabot.yml</code>. Padrão: ligado no personal, desligado no company. Nunca sobrescreve um existente.</td></tr>
+      <tr><td><code>--yes</code></td><td>Aceita os padrões e pula o assistente.</td></tr>
       <tr><td><code>--with-experimental</code></td><td>Copia também os scripts experimentais: avaliação de prompts e skills (<code>ai-evals-gate</code>, <code>eval-sample</code>) e regras de fronteira entre módulos (<code>ast-graph</code>, <code>boundary-gate</code>).</td></tr>
       <tr><td><code>--branches dev,main</code></td><td>Branches do workflow. A primeira é a base dos PRs.</td></tr>
       <tr><td><code>--runs-on self-hosted</code></td><td>Roda o workflow num runner próprio em vez do GitHub.</td></tr>
@@ -397,8 +429,37 @@ function qg { node "$HOME\tooling\quality-gate\scripts\qg.cjs" @args }</pre></di
     </tbody>
   </table></div>
 
+  <div class="guard" id="protecao">
+    <div class="guard-head">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10v-6z"/><path d="M12 8v5M12 16h.01"/></svg>
+      <div><h3>Proteção da branch: o que faz o gate virar portão</h3>
+      <p>Sem estas duas regras no GitHub, o CI fica vermelho mas o merge continua permitido. Elas fazem o resultado do gate valer.</p></div>
+    </div>
+    <div class="guard-grid">
+      <div class="gcard">
+        <span class="tag yes">RULESET</span>
+        <h4>"PR obrigatório"</h4>
+        <p>Ninguém faz push direto na branch principal: toda mudança entra por pull request. Isso garante que o gate rode antes de qualquer código chegar na <code>main</code>.</p>
+        <p>Não exige aprovação de ninguém (0 revisores), então quem trabalha sozinho continua mergeando o próprio PR.</p>
+      </div>
+      <div class="gcard">
+        <span class="tag yes">PROTEÇÃO DA BRANCH</span>
+        <h4>Merge só com o gate verde</h4>
+        <ul>
+          <li>Os checks obrigatórios da policy (<code>Lint</code>, <code>Tests &amp; ratchet</code>…) precisam passar.</li>
+          <li>A branch do PR precisa estar atualizada com a principal.</li>
+          <li>Conversas do PR precisam estar resolvidas.</li>
+          <li>Commit novo invalida a aprovação antiga.</li>
+          <li>Proíbe force-push e apagar a branch.</li>
+          <li>Administradores podem passar por cima em emergência.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="gnote">Só o modo <b>personal</b> configura isso, e só com token do GitHub (<code>--skip-github</code> pula). No company, quem administra o repositório ativa em Settings → Rules, apontando os mesmos checks.</p>
+  </div>
+
   <div class="trouble">
-    <div class="tr"><b>Dá para trocar depois?</b><p>Sim. Rode <code>qg init --mode &lt;outro&gt;</code>. O modo fica gravado em <code>policy.install.mode</code> e é reaproveitado nas próximas atualizações. Passar de personal para company não apaga o que o personal criou: remova à mão o que não quiser.</p></div>
+    <div class="tr"><b>Dá para trocar depois?</b><p>Sim. Rode <code>qg init --mode &lt;outro&gt;</code>. O modo, os agentes e as outras escolhas ficam gravados em <code>policy.install</code> e são reaproveitados: rodar <code>qg init</code> de novo só atualiza o gate. Passar de personal para company não apaga o que o personal criou: remova à mão o que não quiser.</p></div>
     <div class="tr"><b>Por que o company não traz o resto?</b><p>Nada do personal é serviço pago nem pede conta, exceto o SonarCloud (conta e token) e o AI review (chave de um provedor de IA). O problema é outro: CodeQL, Semgrep, Scorecard, secret scan e Dependency Review publicam no code scanning e no dependency graph do GitHub, que em repositório privado exigem o GitHub Advanced Security, pago por organização. Sem ele, esses jobs falham. Além disso, empresas costumam limitar quais actions de terceiros podem rodar e pagam os minutos do Actions. Por isso o company instala só o que roda em qualquer repositório, sem licença nem aprovação: o gate e os Quality Extras.</p></div>
     <div class="tr"><b>Posso usar o personal num repo de empresa?</b><p>Pode, se o repositório for público ou a organização tiver o Advanced Security. Os comandos locais (<code>qg newcode</code>, <code>qg newdup</code>, <code>qg secrets</code>) funcionam nos dois modos, porque os scripts são os mesmos.</p></div>
   </div>
@@ -543,15 +604,16 @@ function qg { node "$HOME\tooling\quality-gate\scripts\qg.cjs" @args }</pre></di
   </div>
 
   <div data-ai-panel="claude" class="steps" style="counter-reset:st">
-    <div class="step"><div><h3>Instale a skill no projeto (uma vez)</h3><p>O modo personal já instala a skill em <code>.codex/skills/babysit-pr/</code>. Para o Claude Code, copie para <code>.claude/skills/</code>:</p>
-      <div class="code"><pre><span class="p">$</span> mkdir -p .claude/skills &amp;&amp; cp -r ~/tooling/quality-gate/.codex/skills/babysit-pr .claude/skills/</pre></div></div></div>
+    <div class="step"><div><h3>Instale a skill no projeto (uma vez)</h3><p>O modo personal já instala em <code>.claude/skills/babysit-pr/</code>. No company, peça com <code>--agents</code>:</p>
+      <div class="code"><pre><span class="p">$</span> qg init --agents claude</pre></div></div></div>
     <div class="step"><div><h3>Peça</h3>
       <div class="code"><pre>Cuida do PR #42 com a skill babysit-pr. Antes de cada push rode
 qg pr e qg diff. Não faça merge: me avise quando estiver verde.</pre></div></div></div>
   </div>
 
   <div data-ai-panel="codex" class="steps" style="counter-reset:st" hidden>
-    <div class="step"><div><h3>A skill já vem no modo personal</h3><p><code>qg init --mode personal</code> grava <code>.codex/skills/babysit-pr/</code>, que o Codex lê sozinho. No modo company, copie a pasta do checkout do gate.</p></div></div>
+    <div class="step"><div><h3>Instale a skill no projeto (uma vez)</h3><p>O modo personal já grava <code>.codex/skills/babysit-pr/</code>, que o Codex lê sozinho. No company:</p>
+      <div class="code"><pre><span class="p">$</span> qg init --agents codex</pre></div></div></div>
     <div class="step"><div><h3>Peça</h3>
       <div class="code"><pre>Use a skill babysit-pr no PR #42. Rode qg babysit 42 --json para o
 diagnóstico, corrija o que reprovar, valide com qg pr e qg diff antes
@@ -559,7 +621,7 @@ de cada push e repita até o CI ficar verde. Não faça merge.</pre></div></div>
   </div>
 
   <div data-ai-panel="copilot" class="steps" style="counter-reset:st" hidden>
-    <div class="step"><div><h3>Ensine o gate ao Copilot (uma vez)</h3><p>Acrescente em <code>.github/copilot-instructions.md</code>:</p>
+    <div class="step"><div><h3>Ensine o gate ao Copilot (uma vez)</h3><p><code>qg init --agents copilot</code> acrescenta um bloco do gate ao <code>.github/copilot-instructions.md</code>, sem mexer no resto do arquivo. O conteúdo é parecido com este:</p>
       <div class="code"><pre>## Quality Gate
 - Antes de propor um commit, rode `qg pr` (ou `npm run qg -- pr`).
 - Cobertura das linhas novas: `qg diff`. Lint só no código novo: `qg newcode`.
@@ -676,7 +738,7 @@ const CMDS=[
  {n:'fleet',k:'f',g:'m',t:'Frota',d:'Estado de vários repositórios: situação, cobertura, nota do OpenSSF Scorecard e runs parados na fila.',w:'Se você cuida de mais de um projeto.',r:'Lê ~/.config/quality-gate/fleet-github.json; grava o HTML em ~/.local/share/quality-gate/.',x:['qg fleet','qg fleet open']},
  {n:'fix',k:'x',g:'m',t:'Corrigir',d:'Roda os linters e formatters do projeto em modo de correção.',w:'Antes do qg pr, para resolver o que é automático.',r:'Altera arquivos do projeto.',x:['qg fix']},
  {n:'hook',k:'k',g:'m',t:'Hooks git',d:'Instala, remove ou mostra os hooks pre-push e pre-commit. Respeita core.hooksPath, worktrees e husky.',w:'Para ligar a checagem automática no push.',r:'Grava onde o git lê os hooks.',x:['qg hook status','qg hook install','qg hook install --hook pre-commit','qg hook uninstall']},
- {n:'init',k:'i',g:'m',t:'Instalar e atualizar',d:'Instala ou atualiza o gate num projeto. company (padrão) traz o gate e os Quality Extras; personal acrescenta workflows de segurança, a skill de IA e, com --sonar, o SonarCloud. Nunca commita.',w:'Na primeira vez e para atualizar o gate num projeto.',r:'Grava scripts/, .quality-gate/, o workflow e o script "qg" do package.json.',x:['qg init --dry-run','qg init --branches dev,main','qg init --mode personal --sonar --skip-github','qg init --with-experimental']}
+ {n:'init',k:'i',g:'m',t:'Instalar e atualizar',d:'Instala ou atualiza o gate num projeto. Sem opções, abre um assistente que explica cada escolha. company (padrão) traz o gate e os Quality Extras; personal acrescenta workflows de segurança, skill de IA, Dependabot e, com --sonar, o SonarCloud. Nunca commita.',w:'Na primeira vez e para atualizar o gate num projeto.',r:'Grava scripts/, .quality-gate/, o workflow e o script "qg" do package.json.',x:['qg init                # assistente','qg init --dry-run','qg init --branches dev,main --yes','qg init --mode personal --agents claude,codex --sonar','qg init --agents copilot --dependabot','qg init --with-experimental']}
 ];
 const GN={v:'Validar',p:'Painéis',m:'Manutenção'};
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
