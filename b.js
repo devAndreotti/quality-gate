@@ -1,1 +1,2 @@
-import { foo } from './a.js';
+import { foo as f } from './a.js';
+f(1);
