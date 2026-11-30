@@ -271,8 +271,9 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
     <li><a href="#modos">Qual modo escolher</a></li>
     <li><a href="#depois">Instalei, e agora?</a></li>
     <li><a href="#fluxos">Fluxos do dia a dia</a></li>
-    <li><a href="#comandos">Os 18 comandos</a></li>
+    <li><a href="#comandos">Os 20 comandos</a></li>
     <li><a href="#ia">Contexto para a IA</a></li>
+    <li><a href="#verificacao">Verificação independente</a></li>
     <li><a href="#config">Configuração</a></li>
     <li><a href="#problemas">Problemas comuns</a></li>
   </ol>
@@ -549,7 +550,7 @@ function qg { node "$HOME\tooling\quality-gate\scripts\qg.cjs" @args }</pre></di
 <!-- 4 -->
 <section id="comandos">
   <span class="eyebrow">Referência</span>
-  <h2>Os 18 comandos</h2>
+  <h2>Os 20 comandos</h2>
   <p class="lead">Rode <code>qg</code> sozinho para abrir o menu e escolher pela tecla, ou chame direto: <code>qg &lt;comando&gt; [argumentos]</code>. <code>qg help &lt;comando&gt;</code> mostra os detalhes no terminal.</p>
   <div class="exits">
     <div class="exit"><b style="color:var(--ok)">0</b>passou</div>
@@ -656,6 +657,21 @@ Este projeto usa o Quality Gate. Comando: `qg` (ou `node scripts/qg.cjs`).
 </section>
 
 <!-- 6 -->
+<section id="verificacao">
+  <span class="eyebrow">Testes que não são espelho do código</span>
+  <h2>Verificação independente</h2>
+  <p class="lead">Quando a mesma pessoa (ou o mesmo agente) escreve o código e o teste, o teste vira espelho do código. O gate passou com 949 testes e 97% de diff coverage, e um teste real achou 6 bugs que um <code>spawn</code> falso escondia. Três verificações não dependem de quem escreveu o código.</p>
+  <div class="faq">
+    <div class="qa"><span class="tag yes">PONTA A PONTA</span><h3>Comandos reais num projeto descartável</h3><p><code>npm run test:e2e</code> (ou <code>qg e2e</code>, do checkout do gate) cria um projeto no diretório temporário, roda <code>qg init --yes</code> e passa por <code>doctor</code>, <code>coverage update</code>, <code>diff</code>, <code>newcode</code>, <code>secrets</code>, <code>rules</code>, <code>testfirst</code>, o HTML e o painel, sem dublê. Sai um checklist OK/FAIL; <code>--keep</code> mantém a pasta. No CI, o workflow <code>e2e.yml</code> roda em Ubuntu e Windows com Node 22 e 26.</p></div>
+    <div class="qa"><span class="tag opt">ADVISORY</span><h3>Mutação no código novo</h3><p>Com Stryker no projeto, o job de mutação do Quality Extras conta só os mutantes das linhas que o PR adicionou. Teste que não mata mutante não protege nada. <code>ci.mutation.mode: "block"</code> reprova abaixo de <code>minScore</code>; depois de mudar, rode <code>qg init</code> de novo.</p></div>
+    <div class="qa"><span class="tag opt">ADVISORY</span><h3>Teste antes do código</h3><p><code>qg testfirst</code> lê os commits do PR e diz, por arquivo, se o teste chegou antes, junto, depois do código ou não veio. Só "depois" é violação. <code>ci.testFirst</code>: <code>off</code> (padrão), <code>advisory</code> ou <code>block</code>. O painel mostra o cartão "Teste antes".</p></div>
+    <div class="qa"><span class="tag yes">PARA AGENTES</span><h3>Quem testa não vê a implementação</h3><p>A spec ganha <b>Cenários de aceite</b> (Dado/Quando/Então, em linguagem simples, aprovados por humano). O agente que escreve os testes recebe só a spec e os cenários; os testes vão num commit antes do código; quem implementa não edita <code>*.test.*</code>. A regra está no <code>AGENTS.md</code> e na skill <code>babysit-pr</code>.</p></div>
+  </div>
+  <div class="code"><pre>npm run test:e2e                  # ou: qg e2e --keep
+qg testfirst --base main --json</pre></div>
+</section>
+
+<!-- 6b -->
 <section id="config">
   <span class="eyebrow">Ajustes</span>
   <h2>Configuração</h2>
@@ -669,6 +685,8 @@ Este projeto usa o Quality Gate. Comando: `qg` (ou `node scripts/qg.cjs`).
       <tr><td><code>ci.maxFileLines</code></td><td>Tamanho máximo de um arquivo (padrão 300 linhas).</td></tr>
       <tr><td><code>ci.diffCoverage</code></td><td><code>minPercentage</code> das linhas novas cobertas (padrão 90) e se bloqueia.</td></tr>
       <tr><td><code>ci.newCodeFindings</code></td><td><code>advisory</code> (avisa) ou <code>block</code> (reprova) para <code>qg newcode</code> e <code>qg newdup</code>.</td></tr>
+      <tr><td><code>ci.mutation</code></td><td><code>{ "mode": "advisory", "minScore": 60 }</code>. Mutação no código novo do Quality Extras: <code>advisory</code> só mostra o score; <code>block</code> reprova abaixo de <code>minScore</code>. Mudou? Rode <code>qg init</code> de novo.</td></tr>
+      <tr><td><code>ci.testFirst</code></td><td><code>off</code> (padrão), <code>advisory</code> ou <code>block</code>. O teste chegou antes do código nos commits do PR? Fora de <code>off</code>, roda no <code>qg pr</code>. Teste local: <code>qg testfirst</code>.</td></tr>
       <tr><td><code>ci.prSize</code></td><td>Limite de linhas alteradas num PR.</td></tr>
       <tr><td><code>ci.prRules</code></td><td>Regras de PR do repo, sem executar código: mudou <code>src/</code> sem teste, <code>package.json</code> sem lockfile, caminho proibido, PR grande, título fora do padrão, corpo vazio, label faltando. <code>warn</code> avisa; <code>fail</code> reprova. Teste local: <code>qg rules</code>.</td></tr>
       <tr><td><code>secretScan.entropy</code></td><td><code>false</code> desliga os avisos de alta entropia e base64.</td></tr>
@@ -743,6 +761,7 @@ const CMDS=[
  {n:'secrets',k:'s',g:'v',t:'Segredos',d:'Procura chaves, tokens e senhas com 73 regras (GitHub, AWS, Slack, Stripe, OpenAI, npm e outras). Reprova só em achado novo; os aceitos ficam no baseline (só a impressão digital). Alta entropia e base64 saem como aviso. --verify (opcional) pergunta ao provedor se a credencial ainda vale.',w:'Antes de subir, e sempre que o CI acusar segredo.',r:'Lê o repo, o diff ou o histórico. qg:allow no fim da linha ignora aquela linha. Só com --verify faz pedidos de rede: a credencial vai só para o provedor dela e nunca é impressa.',x:['qg secrets --all','qg secrets --diff','qg secrets --update-baseline','qg secrets --all --sarif .quality-gate/reports/secrets.sarif','qg secrets --verify   # ativo vira crítico: revogue'],s:true},
  {n:'commits',k:'m',g:'v',t:'Commits',d:'Confere se as mensagens seguem Conventional Commits (feat:, fix:, docs: …) e o tamanho do título.',w:'Antes de abrir o PR, se o projeto exige o padrão.',r:'Lê o git log.',x:['qg commits']},
  {n:'rules',k:'r',g:'v',t:'Regras de PR',d:'Regras do próprio repo em ci.prRules, sem executar código: mudou src/ sem teste, package.json sem lockfile, caminho proibido, PR grande, título fora do padrão, corpo vazio, label faltando. fail reprova; warn só avisa.',w:'Antes de abrir o PR, se o repo tem regras próprias.',r:'Lê a policy, o git diff e o PR pelo gh (sem gh, pula título, corpo e labels com aviso). Sem prRules: SKIPPED.',x:['qg rules','qg rules --base origin/main --json','qg rules --sarif .quality-gate/reports/pr-rules.sarif'],j:true,s:true},
+ {n:'testfirst',k:'t',g:'v',t:'Teste antes',d:'Lê os commits do PR e diz, por arquivo de produção, se o teste de mesmo nome chegou antes, junto, depois do código ou não veio. Só "depois" é violação: o teste escrito depois do código tende a ser espelho dele.',w:'Ao revisar um PR feito com agentes, para ver se os testes vieram da spec antes da implementação.',r:'Lê o git log contra a base (sem remoto, usa a branch local). Modo em ci.testFirst. Grava .quality-gate/reports/test-first.json para o painel.',x:['qg testfirst','qg testfirst --base main --json'],j:true},
  {n:'dashboard',k:'v',g:'p',t:'Painel ao vivo',d:'Painel no terminal com ratchet, CI da branch base, o PR atual e o último resultado de cada ferramenta: cobertura do diff por linguagem (LCOV/Cobertura), código novo por ferramenta, segredos (regras e --verify) e regras de PR. Teclas: r atualiza, h abre o HTML, q sai.',w:'Para deixar aberto num canto enquanto trabalha. Só observa.',r:'Lê coverage/, o snapshot do PR, o GitHub e os relatórios de .quality-gate/reports/ (gravados por qg diff, newcode, secrets e rules).',x:['qg dashboard']},
  {n:'html',k:'h',g:'p',t:'Painel HTML',d:'A mesma visão do painel, gerada em HTML e aberta no navegador.',w:'Para mostrar a alguém ou ver com mais espaço.',r:'Grava .quality-gate/reports/dashboard.html (ignorado pelo git).',x:['qg html']},
  {n:'snapshot',k:'n',g:'p',t:'Snapshot do PR',d:'Fotografa o estado do PR desta branch: checks, revisões e o que está bloqueando.',w:'Para saber o que falta para o merge, ou para dar contexto a uma IA.',r:'Grava .quality-gate/reports/pr-snapshot.json.',x:['qg snapshot','qg snapshot --pr 5']},
@@ -752,6 +771,7 @@ const CMDS=[
  {n:'fleet',k:'f',g:'m',t:'Frota',d:'Estado de vários repositórios: situação, cobertura, nota do OpenSSF Scorecard e runs parados na fila.',w:'Se você cuida de mais de um projeto.',r:'Lê ~/.config/quality-gate/fleet-github.json; grava o HTML em ~/.local/share/quality-gate/.',x:['qg fleet','qg fleet open']},
  {n:'fix',k:'x',g:'m',t:'Corrigir',d:'Roda os linters e formatters do projeto em modo de correção.',w:'Antes do qg pr, para resolver o que é automático.',r:'Altera arquivos do projeto.',x:['qg fix']},
  {n:'hook',k:'k',g:'m',t:'Hooks git',d:'Instala, remove ou mostra os hooks pre-push e pre-commit. Respeita core.hooksPath, worktrees e husky.',w:'Para ligar a checagem automática no push.',r:'Grava onde o git lê os hooks.',x:['qg hook status','qg hook install','qg hook install --hook pre-commit','qg hook uninstall']},
+ {n:'e2e',k:'g',g:'m',t:'Ponta a ponta',d:'Cria um projeto descartável no diretório temporário, instala o gate deste checkout e roda os comandos reais (doctor, coverage, diff, newcode, secrets, rules, testfirst, HTML e painel), sem dublê. Mostra um checklist OK/FAIL.',w:'Antes de abrir PR no próprio gate, e no CI pelo workflow e2e.yml.',r:'Grava só no diretório temporário, apagado no fim (--keep mantém). Roda do checkout do gate.',x:['qg e2e','qg e2e --keep','npm run test:e2e']},
  {n:'init',k:'i',g:'m',t:'Instalar e atualizar',d:'Instala ou atualiza o gate num projeto. Sem opções, abre um assistente que explica cada escolha. company (padrão) traz o gate e os Quality Extras; personal acrescenta workflows de segurança, skill de IA, Dependabot e, com --sonar, o SonarCloud. Nunca commita.',w:'Na primeira vez e para atualizar o gate num projeto.',r:'Grava scripts/, .quality-gate/, o workflow e o script "qg" do package.json.',x:['qg init                # assistente','qg init --dry-run','qg init --branches dev,main --yes','qg init --mode personal --agents claude,codex --sonar','qg init --agents copilot --dependabot','qg init --with-experimental']}
 ];
 const GN={v:'Validar',p:'Painéis',m:'Manutenção'};

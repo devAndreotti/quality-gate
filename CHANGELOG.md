@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Verificação independente (spec 012). `npm run test:e2e` / `qg e2e` (`scripts/e2e-smoke.cjs`, core): projeto descartável em `os.tmpdir()`, `qg init --yes` do checkout e os comandos reais (doctor, coverage update, diff, newcode, secrets, rules, testfirst, HTML e painel), sem dublê e com env sem `GIT_*`; checklist OK/FAIL, exit 1 se algum passo falhar, `--keep` mantém a pasta. Workflow `e2e.yml` (Ubuntu e Windows × Node 22 e 26), fora dos checks obrigatórios por enquanto.
+- `ci.mutation` `{ mode: advisory|block, minScore }` (padrão advisory, 60) e `scripts/mutation-gate.cjs` (core): o job de mutação do Quality Extras gerado grava o JSON do Stryker e conta só os mutantes das linhas adicionadas; em `block`, o job perde o `continue-on-error` e reprova abaixo do mínimo.
+- `ci.testFirst` `off|advisory|block` (padrão off) e `qg testfirst` (`scripts/test-first.cjs`, core): o teste de cada arquivo de produção chegou antes, junto, depois do código ou não veio, pelos commits do PR; `--json` e `--report`; passo no `qg pr` fora de off; cartão "Teste antes" no painel, no Ink e no HTML.
+- Template de spec com "Cenários de aceite" (Dado/Quando/Então aprovados por humano); `AGENTS.md`, skill `babysit-pr` e `copilot-instructions.md` com a regra: testes escritos só a partir da spec, num commit antes do código, e quem implementa não edita `*.test.*`.
+- Ratchet: um `coverage/coverage-summary.json` sem percentual não esconde mais o `coverage/lcov.info` (achado do e2e).
+
 - Painel (`qg dashboard`, TUI em Ink e `qg html`) mostra o último resultado de cada ferramenta: cobertura do diff com os relatórios lidos (LCOV/Cobertura) e o resultado por linguagem, código novo por ferramenta (ferramenta pulada aparece com o motivo), segredos com o número de regras e, se o `--verify` rodou, ativo/inativo/não verificado com o ativo em destaque, e regras de PR (violadas fail/warn e puladas).
 - `qg diff`, `qg newcode`, `qg secrets` e `qg rules` gravam o JSON em `.quality-gate/reports/` (`--report <arquivo>` nos scripts).
 - `qg pr` roda as regras de PR (`pr-rules`, SKIPPED sem `ci.prRules`).
