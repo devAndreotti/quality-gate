@@ -703,7 +703,7 @@ async function main(argv = process.argv.slice(2), io = {}) {
       log(`  ✅ baseline gravado: ${result.baselineCount} achado(s) em ${result.baselinePath}`);
     }
     const where = (f) =>
-      `${f.file}:${f.line}${f.commit ? ` commit ${f.commit.slice(0, 12)}` : ''}${f.encoding ? ' (base64)' : ''}`;
+      `${f.relFile || f.file}:${f.line}${f.commit ? ` commit ${f.commit.slice(0, 12)}` : ''}${f.encoding ? ' (base64)' : ''}`;
     for (const f of result.findings.slice(0, TEXT_MAX_FINDINGS)) {
       log(`  ❌ ${f.name} em ${where(f)} (${f.preview})${verificationNote(f)}`);
     }

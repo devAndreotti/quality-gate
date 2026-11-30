@@ -279,7 +279,7 @@ function readSarifFile(root, file, readFile) {
 
 /**
  * @param {{ root?: string, base?: string, spawn?: Function, sarif?: string[], readFile?: any,
- *   exists?: (file: string) => boolean }} [options]
+ *   exists?: (file: string) => boolean, hasEslint?: (root: string) => boolean }} [options]
  */
 function collectNewCodeFindings({
   root = process.cwd(),
@@ -288,6 +288,7 @@ function collectNewCodeFindings({
   sarif = [],
   readFile = fs.readFileSync,
   exists = fileExists,
+  hasEslint = (dir) => Boolean(resolveEslintBin(dir, [dir])),
 } = {}) {
   const changed = gitOutput(spawn, root, ['diff', '--name-only', '--diff-filter=ACMR', `${base}...HEAD`]);
   const selected = selectFiles(changed.split(/\r?\n/).filter(Boolean));
@@ -298,11 +299,28 @@ function collectNewCodeFindings({
   const items = [];
 
   if (selected.eslint.length > 0) {
-    const converted = eslintToItems(runEslint(spawn, root, selected.eslint), root);
-    items.push(...converted.items);
-    report.notAnalyzedFiles.push(...converted.notAnalyzedFiles);
-    report.analyzedFiles.push(...selected.eslint);
-    report.tools.push({ tool: 'eslint', files: selected.eslint.length, status: 'ok' });
+    let eslintResults = null;
+    try {
+      eslintResults = runEslint(spawn, root, selected.eslint);
+    } catch (err) {
+      // Sem eslint no projeto (no Windows o npx nem roda: ENOENT) é ferramenta ausente, como o
+      // ruff: pula com aviso. Com o eslint instalado, erro de execução continua sendo erro.
+      const missing = /não pôde rodar|could not determine executable|not found/i.test(String(err.message));
+      if (!missing || hasEslint(root)) throw err;
+      report.tools.push({
+        tool: 'eslint',
+        files: selected.eslint.length,
+        status: 'skipped',
+        reason: 'eslint não instalado no projeto (npm i -D eslint)',
+      });
+    }
+    if (eslintResults) {
+      const converted = eslintToItems(eslintResults, root);
+      items.push(...converted.items);
+      report.notAnalyzedFiles.push(...converted.notAnalyzedFiles);
+      report.analyzedFiles.push(...selected.eslint);
+      report.tools.push({ tool: 'eslint', files: selected.eslint.length, status: 'ok' });
+    }
   }
   if (selected.python.length > 0) {
     const ruff = runRuff(spawn, root, selected.python, { readFile, exists });

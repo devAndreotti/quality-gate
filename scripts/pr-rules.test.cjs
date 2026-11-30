@@ -13,6 +13,7 @@ const {
   readPrInfo,
   runPrRules,
   validatePrRules,
+  localFallback,
 } = require('./pr-rules.cjs');
 const { nodeWorkflow } = require('./lib/workflow-templates.cjs');
 
@@ -288,4 +289,25 @@ test('main --report grava o JSON para o painel; sem regras fica SKIPPED e sai 0'
   assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).status, 'skipped');
   assert.match(logs.join('\n'), /Regras de PR: SKIPPED/);
   assert.equal(parseArgs(['--report', 'x.json']).report, 'x.json');
+});
+
+test('sem origin/<base> (repo sem remoto), usa a branch local de mesmo nome', () => {
+  const refs = new Set(['main^{commit}']);
+  const exec = (cmd, args) => {
+    if (!refs.has(args.at(-1))) throw new Error('ref ausente');
+    return '';
+  };
+  assert.equal(localFallback(exec, '.', 'origin/main'), 'main');
+  refs.add('origin/main^{commit}');
+  assert.equal(localFallback(exec, '.', 'origin/main'), 'origin/main');
+  assert.equal(
+    localFallback(
+      () => {
+        throw new Error('x');
+      },
+      '.',
+      'origin/dev',
+    ),
+    'origin/dev',
+  );
 });

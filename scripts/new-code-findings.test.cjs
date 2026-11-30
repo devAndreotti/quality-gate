@@ -814,3 +814,26 @@ test('runCli --report grava o JSON (com tools) relativo à raiz; --report sem va
   assert.deepEqual(saved.tools, [{ tool: 'eslint', files: 1, status: 'ok' }]);
   assert.throws(() => parseArgs(['--report']), /--report exige um valor/);
 });
+
+test('collectNewCodeFindings pula o eslint ausente (npx ENOENT) com aviso, como o ruff', () => {
+  const diff = diffFor('scripts/a.cjs', ['x'], 1);
+  const { spawn } = fakeSpawn((command, args) => {
+    if (args.includes('--name-only')) return ok('scripts/a.cjs\n');
+    if (args.includes('--unified=0')) return ok(diff);
+    return { error: new Error('spawn npx ENOENT') };
+  });
+  const r = collectNewCodeFindings({ root: FAKE_ROOT, base: 'origin/main', spawn, hasEslint: () => false });
+  assert.deepEqual(r.tools, [
+    {
+      tool: 'eslint',
+      files: 1,
+      status: 'skipped',
+      reason: 'eslint não instalado no projeto (npm i -D eslint)',
+    },
+  ]);
+  assert.deepEqual(r.analyzedFiles, []);
+  assert.throws(
+    () => collectNewCodeFindings({ root: FAKE_ROOT, base: 'origin/main', spawn, hasEslint: () => true }),
+    /npx não pôde rodar/,
+  );
+});
