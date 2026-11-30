@@ -59,7 +59,8 @@ function git(root, args) {
   try {
     /** @type {import('node:child_process').ExecFileSyncOptions} */
     const options = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
-    return String(childProcess.execFileSync('git', ['-C', root, ...args], options)).trim() || null;
+    // git do PATH do usuário, como nos outros scripts do gate (ferramenta local, não serviço)
+    return String(childProcess.execFileSync('git', ['-C', root, ...args], options)).trim() || null; // NOSONAR
   } catch {
     return null;
   }
