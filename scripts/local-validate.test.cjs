@@ -13,6 +13,7 @@ const {
   runAutoFix,
   runLocalValidation,
 } = require('./local-validate.cjs');
+const { stepEnv } = require('./local-validate.cjs');
 
 function tempProject() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'qg-local-'));
@@ -358,4 +359,15 @@ test('buildValidationPlan passa ao secret-scan as exclusoes gravadas pelo qg ini
   const scan = plan.commands.find((command) => command.name === 'secret-scan');
   assert.deepEqual(scan.args.slice(1), ['--all', '--ignore', '.agents/']);
   assert.equal(scan.commandLine, 'node scripts/secret-scan.cjs --all --ignore .agents/');
+});
+
+test('passos não herdam GIT_DIR e afins do hook, senão os testes mexem no repo real', () => {
+  const env = stepEnv({
+    PATH: '/bin',
+    GIT_DIR: '/repo/.git',
+    GIT_INDEX_FILE: 'i',
+    GIT_WORK_TREE: '/repo',
+    GIT_AUTHOR_NAME: 'a',
+  });
+  assert.deepEqual(env, { PATH: '/bin', GIT_AUTHOR_NAME: 'a' });
 });

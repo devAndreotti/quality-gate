@@ -339,6 +339,7 @@ function defaultExecutor(step) {
   const invocation = buildSpawnInvocation(step);
   const result = childProcess.spawnSync(invocation.file, invocation.args, {
     cwd: step.cwd,
+    env: stepEnv(),
     shell: false,
     encoding: 'utf8',
     maxBuffer: 30 * 1024 * 1024,
@@ -518,10 +519,25 @@ function buildStagedPlan(root, files, resolveBin = (name) => resolveToolBin(root
   return steps;
 }
 
+// Dentro de um hook o git exporta GIT_DIR, GIT_INDEX_FILE e afins. Herdadas, elas fazem
+// qualquer `git` dos passos (testes que criam repositórios temporários, por exemplo)
+// operar no repositório real: já gerou commits, config e hooks de fixture no repo do gate.
+// Os passos rodam com cwd na raiz do projeto, então o git descobre o repo sozinho.
+const HOOK_GIT_ENV =
+  /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|PREFIX)$/;
+
+function stepEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !HOOK_GIT_ENV.test(key)));
+}
+
 function runStepAsync(step) {
   const invocation = buildSpawnInvocation(step);
   return new Promise((resolve) => {
-    const child = childProcess.spawn(invocation.file, invocation.args, { cwd: step.cwd, shell: false });
+    const child = childProcess.spawn(invocation.file, invocation.args, {
+      cwd: step.cwd,
+      env: stepEnv(),
+      shell: false,
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => (stdout += chunk));
@@ -625,6 +641,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  stepEnv,
   buildFixPlan,
   runAutoFix,
   buildSpawnInvocation,
