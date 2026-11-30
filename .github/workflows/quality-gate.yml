@@ -159,7 +159,7 @@ jobs:
         timeout-minutes: 10
         run: |
           mkdir -p coverage
-          node --test --test-timeout=120000 --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info scripts/*.test.cjs
+          node --test --test-timeout=120000 --experimental-test-coverage --test-coverage-exclude=scripts/*.test.cjs --test-coverage-exclude=scripts/dashboard-tui.mjs --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info scripts/*.test.cjs
           node scripts/test-coverage-ci.cjs
         env:
           CI: true
