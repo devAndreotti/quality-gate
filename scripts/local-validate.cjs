@@ -3,6 +3,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { NODE_COMMANDS, detectPackageManager } = require('./lib/package-manager.cjs');
+const { toolReportPath } = require('./lib/sarif.cjs');
 
 function parseArgs(argv) {
   const args = {
@@ -251,7 +252,13 @@ function buildValidationPlan(options = {}) {
     commands.push(step('node:audit', tool.audit, 'audit'));
   }
 
-  const secretArgs = ['--all', ...secretScanIgnore(projectRoot).flatMap((pattern) => ['--ignore', pattern])];
+  // --report: o painel (qg dashboard/html) lê o último resultado de segredos e regras de PR.
+  const secretArgs = [
+    '--all',
+    ...secretScanIgnore(projectRoot).flatMap((pattern) => ['--ignore', pattern]),
+    '--report',
+    displayPath(path.relative(projectRoot, toolReportPath(projectRoot, 'secrets'))),
+  ];
   commands.push(
     command('secret-scan', projectRoot, `node scripts/secret-scan.cjs ${secretArgs.join(' ')}`, {
       artifact: path.join(reportsRoot, 'secret-scan.log'),
@@ -259,6 +266,23 @@ function buildValidationPlan(options = {}) {
       args: [path.join(scriptsRoot, 'secret-scan.cjs'), ...secretArgs],
       requiresFile: path.join(scriptsRoot, 'secret-scan.cjs'),
     }),
+  );
+  if (profile === 'pr') {
+    // Barato: sem policy.ci.prRules sai 0 com SKIPPED, sem git diff nem gh.
+    const rulesArgs = [
+      '--report',
+      displayPath(path.relative(projectRoot, toolReportPath(projectRoot, 'rules'))),
+    ];
+    commands.push(
+      command('pr-rules', projectRoot, `node scripts/pr-rules.cjs ${rulesArgs.join(' ')}`, {
+        artifact: path.join(reportsRoot, 'pr-rules.log'),
+        file: process.execPath,
+        args: [path.join(scriptsRoot, 'pr-rules.cjs'), ...rulesArgs],
+        requiresFile: path.join(scriptsRoot, 'pr-rules.cjs'),
+      }),
+    );
+  }
+  commands.push(
     // Repo de empresa não recebe o qg-init: sem baseline/cobertura nem os
     // arquivos do Quality Gate, ratchet e doctor só informam, não reprovam.
     command('quality-gate-check', projectRoot, 'node scripts/quality-gate.js check', {

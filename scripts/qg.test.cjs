@@ -11,6 +11,7 @@ const {
   MENU_ITEMS,
   main,
   menuAction,
+  quickStatus,
   readKey,
   renderHelp,
   renderMenu,
@@ -44,8 +45,18 @@ test('resolve maps every command to its script and default arguments, passing ex
   assert.equal(r.run.script, path.join(ROOT, 'scripts', 'local-validate.cjs'));
   assert.deepEqual(r.run.args, ['--profile', 'pr', '--json']);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-base-'));
-  assert.deepEqual(resolve(['diff'], ROOT, tmp).run.args, ['--base', 'origin/main']);
-  assert.deepEqual(resolve(['diff', '--base', 'origin/x'], ROOT, tmp).run.args, ['--base', 'origin/x']);
+  const diffReport = path.join(tmp, '.quality-gate', 'reports', 'diff-coverage.json');
+  assert.deepEqual(resolve(['diff'], ROOT, tmp).run.args, ['--base', 'origin/main', '--report', diffReport]);
+  assert.deepEqual(resolve(['diff', '--base', 'origin/x'], ROOT, tmp).run.args, [
+    '--report',
+    diffReport,
+    '--base',
+    'origin/x',
+  ]);
+  assert.deepEqual(resolve(['diff', '--report', 'x.json'], ROOT, tmp).run.args.slice(2), [
+    '--report',
+    'x.json',
+  ]);
   assert.deepEqual(resolve(['snapshot', '--pr', '7'], ROOT, tmp).run.args.slice(0, 1), ['--output']);
   assert.deepEqual(resolve(['html'], ROOT, tmp).run.args.slice(-1), ['--open']);
   assert.deepEqual(resolve(['coverage'], ROOT).run.args, ['check']);
@@ -62,10 +73,15 @@ test('main delegates to the script through the injected spawner and returns its 
     calls.push({ cmd, args, opts });
     return { status: 3 };
   };
-  const r = main(['secrets', '--all'], { root: ROOT, spawn });
+  const r = main(['secrets', '--all'], { root: ROOT, spawn, cwd: ROOT });
   assert.equal(r.code, 3);
   assert.equal(calls[0].cmd, process.execPath);
-  assert.deepEqual(calls[0].args, [path.join(ROOT, 'scripts', 'secret-scan.cjs'), '--all']);
+  assert.deepEqual(calls[0].args, [
+    path.join(ROOT, 'scripts', 'secret-scan.cjs'),
+    '--report',
+    path.join(ROOT, '.quality-gate', 'reports', 'secrets.json'),
+    '--all',
+  ]);
   assert.equal(calls[0].opts.stdio, 'inherit');
   assert.equal(main(['secrets'], { root: ROOT, spawn: () => ({ status: null }) }).code, 1);
 });
@@ -283,7 +299,10 @@ test('qg newcode e qg newdup resolvem o script certo e injetam --base origin/<ba
     assert.equal(path.basename(run.script), script);
     assert.equal(run.args[0], '--base');
     assert.match(run.args[1], /^origin\//);
-    assert.deepEqual(resolve([name, '--base', 'origin/dev'], ROOT).run.args, ['--base', 'origin/dev']);
+    const args = resolve([name, '--base', 'origin/dev'], ROOT).run.args;
+    assert.deepEqual(args.slice(-2), ['--base', 'origin/dev']);
+    // Só o newcode grava relatório para o painel; o newdup não aparece nele.
+    assert.equal(args.includes('--report'), name === 'newcode');
     assert.match(resolve(['help', name], ROOT).out, new RegExp(`qg ${name} --strict`));
   }
 });
@@ -296,4 +315,25 @@ test('qg fix e qg hook resolvem para local-validate --fix e hook.cjs', () => {
   assert.match(resolve(['help', 'pr'], ROOT).out, /qg pr --staged/);
   assert.match(resolve(['help', 'init'], ROOT).out, /--mode personal/);
   assert.ok(!MENU_ITEMS.some((item) => item.name === 'hook'));
+});
+
+test('menu e ajuda citam as ferramentas novas; o cabeçalho do menu mostra o placar das ferramentas', () => {
+  const wide = renderHelp(palette(false), ROOT, null, 160);
+  assert.match(wide, /LCOV e Cobertura XML/);
+  assert.match(wide, /73 regras/);
+  assert.match(wide, /segredos e regras de PR/);
+  assert.match(resolve(['help', 'dashboard'], ROOT).out, /último resultado de cada ferramenta/);
+  assert.match(resolve(['help', 'pr'], ROOT).out, /pr-rules\.json/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-quick-'));
+  const c = palette(false);
+  assert.equal(quickStatus(c, dir), 'sem medições ainda: rode [c] ratchet ou [n] snapshot');
+  fs.mkdirSync(path.join(dir, '.quality-gate', 'reports'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, '.quality-gate', 'reports', 'pr-rules.json'),
+    JSON.stringify({
+      status: 'warned',
+      results: [{ id: 'a', level: 'warn', status: 'violated', message: 'm' }],
+    }),
+  );
+  assert.equal(quickStatus(c, dir), 'ferramentas 0/1');
 });

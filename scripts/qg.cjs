@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const { baseBranch } = require('./lib/base-branch.cjs');
+const { toolReportPath } = require('./lib/sarif.cjs');
 const {
   colorEnabled,
   heading,
@@ -35,7 +36,7 @@ const GROUPS = [
         name: 'pr',
         icon: 0xf05e0,
         title: 'Validação do PR',
-        desc: 'lint, testes, build, ratchet e segredos',
+        desc: 'lint, testes, build, ratchet, segredos e regras de PR',
       },
       {
         key: 'c',
@@ -49,7 +50,7 @@ const GROUPS = [
         name: 'diff',
         icon: 0xf062c,
         title: 'Cobertura do diff',
-        desc: 'linhas novas contra a branch base',
+        desc: 'linhas novas contra a base (LCOV e Cobertura XML)',
       },
       {
         key: 'l',
@@ -70,7 +71,7 @@ const GROUPS = [
         name: 'secrets',
         icon: 0xf0306,
         title: 'Segredos',
-        desc: 'chaves e tokens (--all, --diff, --history)',
+        desc: '73 regras de chaves e tokens (--all, --diff, --history, --verify)',
       },
       {
         key: 'm',
@@ -97,7 +98,7 @@ const GROUPS = [
         name: 'dashboard',
         icon: 0xf056e,
         title: 'Painel ao vivo',
-        desc: 'ratchet, CI e PR no terminal',
+        desc: 'ratchet, CI, PR e ferramentas no terminal',
       },
       {
         key: 'h',
@@ -174,6 +175,13 @@ const GROUPS = [
   },
 ];
 
+// --report padrão das ferramentas que o painel mostra (.quality-gate/reports/<ferramenta>.json).
+function withReport(key, cwd, extras, args) {
+  return extras.includes('--report') ? args : [...args, '--report', toolReportPath(cwd, key)];
+}
+
+const withBase = (cwd, extras) => (extras.includes('--base') ? [] : ['--base', `origin/${baseBranch(cwd)}`]);
+
 // args: fixos ou função (cwd, extras) -> argumentos padrão.
 const COMMANDS = {
   init: { script: 'init.cjs', args: [] },
@@ -203,26 +211,23 @@ const COMMANDS = {
       return ['--pr', pr, '--once'];
     },
   },
-  secrets: { script: 'secret-scan.cjs', args: [] },
+  secrets: { script: 'secret-scan.cjs', args: (cwd, extras) => withReport('secrets', cwd, extras, []) },
   coverage: {
     script: 'quality-gate.js',
     args: (cwd, extras) => (['check', 'report', 'update', 'init'].includes(extras[0]) ? [] : ['check']),
   },
   diff: {
     script: 'diff-coverage-gate.cjs',
-    args: (cwd, extras) => (extras.includes('--base') ? [] : ['--base', `origin/${baseBranch(cwd)}`]),
+    args: (cwd, extras) => withReport('diff', cwd, extras, withBase(cwd, extras)),
   },
   newcode: {
     script: 'new-code-findings.cjs',
-    args: (cwd, extras) => (extras.includes('--base') ? [] : ['--base', `origin/${baseBranch(cwd)}`]),
+    args: (cwd, extras) => withReport('newcode', cwd, extras, withBase(cwd, extras)),
   },
-  newdup: {
-    script: 'new-code-duplication.cjs',
-    args: (cwd, extras) => (extras.includes('--base') ? [] : ['--base', `origin/${baseBranch(cwd)}`]),
-  },
+  newdup: { script: 'new-code-duplication.cjs', args: withBase },
   commits: { script: 'commit-lint.cjs', args: [] },
   // Base padrão: --base, BASE_SHA ou origin/<policy.install.branches[0]> (resolvida no script).
-  rules: { script: 'pr-rules.cjs', args: [] },
+  rules: { script: 'pr-rules.cjs', args: (cwd, extras) => withReport('rules', cwd, extras, []) },
   fleet: {
     script: 'fleet-github.cjs',
     args: (cwd, extras) =>
@@ -393,8 +398,8 @@ const HELP = renderHelp(palette(false), path.resolve(__dirname, '..'));
 // Detalhes de cada comando para `qg help <comando>`: o que lê, o que grava e exemplos.
 const DETAILS = {
   pr: [
-    'Roda a validação local do PR: install, lint, testes, build, ratchet e segredos. Com --staged, só os arquivos em stage: secret-scan, prettier e eslint em paralelo (sai 0 se nada estiver em stage).',
-    'grava .quality-gate/reports/local-validation.json (o --staged não grava relatório)',
+    'Roda a validação local do PR: install, lint, testes, build, ratchet, segredos e regras de PR (policy.ci.prRules; SKIPPED sem regras). Com --staged, só os arquivos em stage: secret-scan, prettier e eslint em paralelo (sai 0 se nada estiver em stage).',
+    'grava .quality-gate/reports/local-validation.json, secrets.json e pr-rules.json (o --staged não grava relatório)',
     ['qg pr', 'qg pr --staged   # rápido, para o pre-commit'],
   ],
   coverage: [
@@ -409,12 +414,12 @@ const DETAILS = {
   ],
   diff: [
     'Cobertura só das linhas que mudaram, contra a branch base (policy.install.branches[0]). JS/TS e Python.',
-    'lê LCOV ou Cobertura XML (coverage/lcov.info, coverage.xml, coverage/coverage.xml, coverage/cobertura-coverage.xml; todos os que existirem) e o git diff; formato desconhecido sai com 2',
+    'lê LCOV ou Cobertura XML (coverage/lcov.info, coverage.xml, coverage/coverage.xml, coverage/cobertura-coverage.xml; todos os que existirem) e o git diff; formato desconhecido sai com 2; grava .quality-gate/reports/diff-coverage.json (relatórios usados e resultado por linguagem) para o painel',
     ['qg diff', 'qg diff --base origin/main', 'qg diff --coverage coverage.xml'],
   ],
   newcode: [
     'Achados só nas linhas que o PR adicionou, de várias ferramentas, com o nome da ferramenta em cada achado. ESLint nos .js/.cjs/.mjs/.jsx/.ts/.tsx alterados (a config do projeto decide o que é lintado). Ruff nos .py alterados: usa o ruff do .venv/ ou venv/ do projeto (inclusive o criado pelo uv) e, se o pyproject.toml cita ruff ou há ruff.toml, o ruff do PATH; sem ruff, pula com aviso e não falha. --sarif <arquivo> (repetível) filtra o SARIF de qualquer ferramenta (Semgrep, CodeQL, golangci-lint...). Modo em ci.newCodeFindings: advisory (padrão, sai 0) ou block (sai 1).',
-    'lê o git diff, roda o eslint e o ruff do projeto e lê os SARIF passados (caminho relativo à raiz do repo)',
+    'lê o git diff, roda o eslint e o ruff do projeto e lê os SARIF passados (caminho relativo à raiz do repo); grava .quality-gate/reports/new-code.json para o painel',
     [
       'qg newcode',
       'qg newcode --base origin/main --json',
@@ -430,7 +435,7 @@ const DETAILS = {
   ],
   secrets: [
     'Procura chaves, tokens e senhas (73 regras: GitHub, GitLab, AWS, GCP, Azure, Slack, Stripe, OpenAI, Anthropic, Hugging Face, npm, PyPI, Docker Hub, chaves privadas e outras). Falha só em achado novo: os aceitos ficam em .quality-gate/secrets-baseline.json (impressão digital, sem o segredo). Comentário "qg:allow <motivo>" no fim da linha ignora aquela linha. Alta entropia e tokens em base64 saem como aviso (desliga com policy.secretScan.entropy: false). --verify (opcional, nunca no CI gerado) pergunta ao provedor se cada credencial achada ainda vale (GitHub, Slack, Stripe, OpenAI e npm): ativo vira severidade crítica, "revogue agora"; o resto fica inativo ou não verificado. Atenção: --verify manda a credencial para o provedor dela, e para nenhum outro lugar; o valor nunca é impresso nem gravado.',
-    'lê os arquivos do repo (ou o diff, ou o histórico); --update-baseline grava o baseline; --sarif grava SARIF (qg-secrets); só com --verify faz pedidos de rede (um por segredo distinto, timeout de 5 s, sem retry, no máximo --verify-limit, padrão 20)',
+    'lê os arquivos do repo (ou o diff, ou o histórico); --update-baseline grava o baseline; --sarif grava SARIF (qg-secrets); só com --verify faz pedidos de rede (um por segredo distinto, timeout de 5 s, sem retry, no máximo --verify-limit, padrão 20); grava .quality-gate/reports/secrets.json para o painel (sem o segredo)',
     [
       'qg secrets --all',
       'qg secrets --diff',
@@ -444,7 +449,7 @@ const DETAILS = {
   commits: ['Valida as mensagens de commit no padrão Conventional Commits.', 'lê o git log', ['qg commits']],
   rules: [
     'Avalia as regras declarativas de policy.ci.prRules contra o diff da branch base: arquivos alterados (changed, notChanged, whenChanged + requireChanged, forbidChanged), maxFiles, maxLines e, com PR, titlePattern, bodyRequired e labelsRequired. Nenhum código do projeto é executado. Regra fail que dispara sai com 1; warn só avisa; regra ou regex inválida sai com 2. Sem prRules: SKIPPED.',
-    'lê .quality-gate/policy.json, o git diff e o PR pelo gh pr view (sem gh, pula as regras de título, corpo e labels com aviso)',
+    'lê .quality-gate/policy.json, o git diff e o PR pelo gh pr view (sem gh, pula as regras de título, corpo e labels com aviso); grava .quality-gate/reports/pr-rules.json para o painel',
     [
       'qg rules',
       'qg rules --base origin/main --json',
@@ -452,12 +457,12 @@ const DETAILS = {
     ],
   ],
   dashboard: [
-    'Painel ao vivo no terminal: ratchet, CI da branch base e PR. Teclas: r atualiza, h abre o HTML, q sai.',
-    'lê coverage/, o snapshot do PR e o GitHub (gh)',
+    'Painel ao vivo no terminal: ratchet, CI da branch base, PR e o último resultado de cada ferramenta (cobertura do diff com os relatórios e o resultado por linguagem, código novo por ferramenta, segredos com as regras e o --verify, regras de PR). Teclas: r atualiza, h abre o HTML, q sai.',
+    'lê coverage/, o snapshot do PR, os relatórios em .quality-gate/reports/ (qg diff, newcode, secrets, rules) e o GitHub (gh)',
     ['qg dashboard'],
   ],
   html: [
-    'Gera o painel em HTML e abre no navegador.',
+    'Gera o painel em HTML e abre no navegador: os mesmos cartões do painel, com um por ferramenta.',
     'grava .quality-gate/reports/dashboard.html (ignorado pelo git)',
     ['qg html'],
   ],
@@ -629,8 +634,8 @@ function renderMenu(c, root, info, index, opts = {}) {
 
 // Estado rápido para o cabeçalho do menu: ratchet e PR, só com arquivos locais (sem rede).
 function quickStatus(c, cwd) {
-  const { collectLocal } = require('./dashboard.cjs');
-  const { ratchet, snapshot } = collectLocal(cwd);
+  const { collectLocal, toolsTally } = require('./dashboard.cjs');
+  const { ratchet, snapshot, tools } = collectLocal(cwd);
   const parts = [];
   const rows = ratchet?.rows || [];
   if (rows.length) {
@@ -646,6 +651,8 @@ function quickStatus(c, cwd) {
       `${c.gray('PR')} ${c.white(`#${snapshot.pr.number}`)} ${ready ? c.green('pronto') : c.yellow('bloqueado')}`,
     );
   }
+  const tally = toolsTally(c, tools);
+  if (tally) parts.push(tally);
   return parts.join(c.gray('  ·  ')) || c.gray('sem medições ainda: rode [c] ratchet ou [n] snapshot');
 }
 
@@ -736,6 +743,7 @@ module.exports = {
   distance,
   installedCommit,
   locate,
+  quickStatus,
   renderCommandHelp,
   resolve,
   runMenu,
