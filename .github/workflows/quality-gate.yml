@@ -1,0 +1,365 @@
+# quality-gate:managed-workflow version 1
+name: Quality Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+
+# Cancela rodadas anteriores do mesmo PR para economizar minutos
+concurrency:
+  group: quality-gate-${{ github.ref }}
+  # Só cancela rodadas de PR; pushes na main rodam até o fim.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Permissão mínima global: leitura.
+permissions:
+  contents: read
+
+jobs:
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 1 — Segurança
+  # ───────────────────────────────────────────────────────────────────────────
+  security:
+    name: Security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalação determinística
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts
+          else
+            echo "package-lock.json ausente; pulando npm ci"
+          fi
+
+      - name: Vulnerabilidade crítica (bloqueia o CI)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm audit --audit-level=critical
+          else
+            echo "package-lock.json ausente; pulando npm audit"
+          fi
+
+      - name: Vulnerabilidade alta (avisa, não bloqueia)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm audit --audit-level=high || true
+          else
+            echo "package-lock.json ausente; pulando npm audit advisory"
+          fi
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 2 — Lint
+  # ───────────────────────────────────────────────────────────────────────────
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # commit-lint precisa da base do PR no histórico
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalação determinística
+        run: npm ci --ignore-scripts
+
+      # Todo commit do PR precisa seguir Conventional Commits (scripts/commit-lint.cjs).
+      # Usa --no-merges internamente; o merge sintético do GitHub não entra na conta.
+      - name: Commit-lint — commits do PR
+        if: github.event_name == 'pull_request'
+        run: node scripts/commit-lint.cjs --range "$BASE_SHA..HEAD"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+      # Tamanho do PR (ci.prSize). Desligado por padrão: imprime SKIPPED e sai 0.
+      - name: PR size — linhas alteradas
+        if: github.event_name == 'pull_request'
+        run: node scripts/pr-size.cjs --base "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+      # Regras declarativas do repo (ci.prRules). Sem regras: imprime SKIPPED e sai 0.
+      # Título, corpo e labels vão pelo env (nunca interpolados no shell).
+      - name: Regras de PR
+        if: github.event_name == 'pull_request'
+        run: node scripts/pr-rules.cjs --base "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+
+      # Lint real: ESLint 9 (eslint.config.js). Qualquer erro reprova o job.
+      - name: ESLint
+        run: npm run lint
+
+      # Formatação (Prettier, .prettierrc.json). Qualquer arquivo fora do padrão reprova.
+      - name: Formatação (Prettier)
+        run: npm run -s format:check
+
+      - name: Node syntax check
+        run: node scripts/check-syntax.cjs
+        continue-on-error: false
+
+      # Tipos (checkJs gradual, tsconfig.check.json). Advisory por design: não reprova o job
+      # enquanto a dívida de tipos existir. Remover continue-on-error quando zerar.
+      - name: Tipos (advisory, dívida conhecida)
+        run: npm run -s typecheck
+        continue-on-error: true
+
+      - name: Upload ESLint report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: eslint-report
+          path: coverage/eslint-report.json
+          retention-days: 7
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 3 — Testes + Coverage + Ratchet
+  # ───────────────────────────────────────────────────────────────────────────
+  test:
+    name: Tests & ratchet
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # security-events: upload do SARIF do ratchet para o code scanning.
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # histórico completo para diff de cobertura
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      # Sem node_modules, os testes do oxc-parser e do ESLint são pulados, e a
+      # cobertura do CI fica abaixo da local. Instalar aqui torna a medição igual.
+      - name: Instalar dependências (testes)
+        run: npm ci --ignore-scripts
+
+      - name: Node tests — coverage completo
+        timeout-minutes: 10
+        run: |
+          mkdir -p coverage
+          node --test --test-timeout=120000 --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info scripts/*.test.cjs
+          node scripts/test-coverage-ci.cjs
+        env:
+          CI: true
+
+      # Diff coverage: linhas novas do PR precisam de teste. Config em ci.diffCoverage.
+      # Roda só em PR (precisa da base); sem histórico completo falha fechado.
+      - name: Diff coverage — linhas novas do PR
+        if: github.event_name == 'pull_request'
+        run: node scripts/diff-coverage-gate.cjs --base "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+      # Ratchet: compara métricas com baseline.json commitado.
+      # Falha se linhas, statements, functions ou branches regrediram.
+      - name: Ratchet — quality gate
+        run: node scripts/quality-gate.js check --sarif .quality-gate/reports/ratchet.sarif
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Repo sem code scanning (ou PR de fork, token só leitura): o upload falha e não reprova o job.
+      - name: Upload SARIF do ratchet (code scanning)
+        if: always() && hashFiles('.quality-gate/reports/ratchet.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: .quality-gate/reports/ratchet.sarif
+          category: qg-ratchet
+
+      - name: Upload coverage (agente babysit lê daqui)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 7
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 4 — SonarCloud
+  # Roda depois do test para consumir o coverage já gerado.
+  # ───────────────────────────────────────────────────────────────────────────
+  sonar:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test
+    # Pula em push direto na main (sem PR) para não gastar créditos
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # SonarCloud precisa do histórico completo
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - name: Baixar coverage do job anterior
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: coverage-report
+          path: coverage/
+
+      - name: Detectar configuração do SonarCloud
+        id: sonar-config
+        shell: bash
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && ! grep -Eq 'YOUR_ORG|YOUR_REPO' sonar-project.properties; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SonarCloud não configurado; job tratado como advisory skip"
+          fi
+
+      - name: SonarCloud scan
+        if: steps.sonar-config.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Bloqueia o merge se o quality gate do Sonar falhar
+      - name: SonarCloud quality gate check
+        if: steps.sonar-config.outputs.enabled == 'true'
+        uses: sonarsource/sonarqube-quality-gate-action@ad79b13d38cce47457fb4059994f2d79e1dc625a # master
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 5 — Docker Image Doctor / fallback estático
+  # Detecta primeiro. Repos sem Docker viram skipped interno e job verde.
+  # ───────────────────────────────────────────────────────────────────────────
+  docker:
+    name: Docker image gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - name: Docker Image Doctor gate
+        run: node scripts/docker-gate.cjs --project . --json
+
+      - name: Upload Docker gate report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: docker-gate-report
+          path: .quality-gate/reports/docker-image-doctor.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 6 — SBOM (CycloneDX, dependências de produção)
+  # Informativo: só reprova se o arquivo sair vazio.
+  # ───────────────────────────────────────────────────────────────────────────
+  sbom:
+    name: SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalação determinística
+        run: npm ci --ignore-scripts
+
+      - name: Gerar SBOM (CycloneDX, sem devDependencies)
+        run: |
+          set +e
+          npm sbom --sbom-format cyclonedx --omit dev > sbom.cdx.json
+          echo "npm sbom exit=$? (saída vazia reprova; erro isolado não reprova)"
+          if [ ! -s sbom.cdx.json ]; then
+            echo "sbom.cdx.json vazio; falha"
+            exit 1
+          fi
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          retention-days: 30
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 6 — Sticky comment no PR
+  # Roda sempre (mesmo se jobs anteriores falharam) para o agente ter visibilidade.
+  # ───────────────────────────────────────────────────────────────────────────
+  report:
+    name: PR report
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [security, lint, test, sonar, docker]
+    if: always() && github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - name: Baixar coverage (para incluir métricas no comentário)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: coverage-report
+          path: coverage/
+        continue-on-error: true
+
+      - name: Generate PR snapshot
+        run: node scripts/pr-snapshot.cjs --pr "$PR_NUMBER" --json --output .quality-gate/reports/pr-snapshot.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        continue-on-error: true
+
+      - name: Postar sticky comment no PR
+        run: node scripts/pr-comment.js
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_ID: ${{ github.run_id }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          SONAR_RESULT: ${{ needs.sonar.result }}
+          DOCKER_RESULT: ${{ needs.docker.result }}
+          REQUIRED_CHECKS: 'Security audit,Lint,Tests & ratchet,Docker image gate'
+          SNAPSHOT_PATH: .quality-gate/reports/pr-snapshot.json
