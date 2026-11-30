@@ -27,6 +27,24 @@ const isStringList = (value) =>
   Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.trim());
 
 // Glob casa o caminho inteiro a partir da raiz, com "/" (o Windows entrega "\").
+// Repo sem remoto (teste local, projeto novo): sem origin/<base>, usa a branch local de mesmo nome.
+function localFallback(exec, root, ref) {
+  const exists = (name) => {
+    try {
+      exec('git', ['rev-parse', '--verify', '--quiet', `${name}^{commit}`], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const local = ref.replace(/^origin\//, '');
+  return !exists(ref) && exists(local) ? local : ref;
+}
+
 function matches(file, globs) {
   const normalized = String(file).replace(/\\/g, '/');
   return globs.some((glob) => globToRegExp(glob).test(normalized));
@@ -174,7 +192,8 @@ function runPrRules(options = {}) {
   if (errors.length) return { status: 'error', exitCode: 2, reason: errors.join('; ') };
 
   const first = policy?.install?.branches?.[0];
-  const base = options.base || env.BASE_SHA || `origin/${first || baseBranch(root)}`;
+  const base =
+    options.base || env.BASE_SHA || localFallback(exec, root, `origin/${first || baseBranch(root)}`);
   let numstatText = options.numstatText;
   if (numstatText === undefined) {
     try {
@@ -260,6 +279,7 @@ function main(argv = process.argv.slice(2)) {
 if (require.main === module) main();
 
 module.exports = {
+  localFallback,
   main,
   evaluateRules,
   formatReport,
