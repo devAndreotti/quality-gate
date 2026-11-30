@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { buildSarif, toSarifUri } = require('./lib/sarif.cjs');
+const { buildSarif, readSarifFindings, sarifUriToPath, toSarifUri } = require('./lib/sarif.cjs');
 
 // Esquema mínimo do SARIF 2.1.0 que o upload do GitHub exige (SC-001).
 function assertMinimalSarif(log) {
@@ -70,4 +70,55 @@ test('buildSarif usa linha 1 quando não há linha e omite coluna e fingerprint 
 test('toSarifUri troca barra invertida e tira ./ do começo', () => {
   assert.equal(toSarifUri('.\\a\\b.js'), 'a/b.js');
   assert.equal(toSarifUri('./x/y'), 'x/y');
+});
+
+test('sarifUriToPath tira file://, decodifica e tira a barra antes da letra do drive', () => {
+  assert.equal(sarifUriToPath('src/a%20b.go'), 'src/a b.go');
+  assert.equal(sarifUriToPath('file:///C:/repo/src/a.go'), 'C:/repo/src/a.go');
+  assert.equal(sarifUriToPath('file:///home/u/repo/a.py'), '/home/u/repo/a.py');
+  assert.equal(sarifUriToPath('file://host/share/a.py'), '/share/a.py');
+  assert.equal(sarifUriToPath('src\\win\\a.ts'), 'src/win/a.ts');
+  assert.equal(sarifUriToPath('100%.js'), '100%.js');
+});
+
+test('readSarifFindings lê ferramenta, regra, linha e coluna de cada result', () => {
+  const log = {
+    version: '2.1.0',
+    runs: [
+      {
+        tool: { driver: { name: 'Semgrep OSS' } },
+        results: [
+          {
+            ruleId: 'js.eval',
+            message: { text: 'evite eval' },
+            locations: [
+              {
+                physicalLocation: {
+                  artifactLocation: { uri: 'src/a.js' },
+                  region: { startLine: 4, startColumn: 2 },
+                },
+              },
+            ],
+          },
+          {
+            rule: { id: 'r2' },
+            message: {},
+            locations: [{ physicalLocation: { artifactLocation: { uri: 'b.js' } } }],
+          },
+          { ruleId: 'sem-local', message: { text: 'x' } },
+        ],
+      },
+      { tool: {}, results: [] },
+      {},
+    ],
+  };
+  assert.deepEqual(readSarifFindings(log), [
+    { tool: 'Semgrep OSS', file: 'src/a.js', line: 4, column: 2, ruleId: 'js.eval', message: 'evite eval' },
+    { tool: 'Semgrep OSS', file: 'b.js', line: undefined, column: undefined, ruleId: 'r2', message: '' },
+  ]);
+});
+
+test('readSarifFindings rejeita o que não é SARIF', () => {
+  assert.throws(() => readSarifFindings({}), /runs/);
+  assert.throws(() => readSarifFindings(null), /runs/);
 });
