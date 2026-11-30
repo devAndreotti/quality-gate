@@ -218,7 +218,7 @@ npm run qg -- help     # lista os comandos
 | | `qg secrets --all\|--diff\|--history` | Chaves, tokens e senhas, com baseline (ver abaixo) |
 | | `qg commits` | Mensagens no padrão Conventional Commits |
 | | `qg rules` | Regras de PR do repo (`ci.prRules`): arquivos, tamanho, título, corpo e labels |
-| Painéis | `qg dashboard` | Painel ao vivo no terminal: ratchet, CI da branch base e PR (`r` atualiza, `h` abre o HTML, `q` sai) |
+| Painéis | `qg dashboard` | Painel ao vivo no terminal: ratchet, CI da branch base, PR e o último `qg diff`, `newcode`, `secrets` e `rules` (`r` atualiza, `h` abre o HTML, `q` sai) |
 | | `qg html` | Gera `.quality-gate/reports/dashboard.html` e abre no navegador |
 | | `qg snapshot [--pr N]` | Grava o estado do PR da branch em `.quality-gate/reports/pr-snapshot.json` |
 | | `qg babysit [N] [--json]` | Um ciclo de diagnóstico do PR: CI, revisões, bloqueios e o próximo passo |
