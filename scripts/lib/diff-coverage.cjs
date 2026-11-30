@@ -79,7 +79,12 @@ function slashPath(file) {
 // por source (source/filename); o casamento por limite de diretório resolve caminho
 // absoluto do CI e subprojeto. Linha repetida (em <methods> e <lines>) fica com o maior hits.
 function parseCoberturaCoverageMap(xmlText) {
-  const xml = String(xmlText || '').replace(/<!--[\s\S]*?-->/g, '');
+  // Repete até estabilizar: um único replace deixaria comentário aninhado ("<!-<!---->-").
+  let xml = String(xmlText || '');
+  for (let previous; previous !== xml;) {
+    previous = xml;
+    xml = xml.replace(/<!--[\s\S]*?-->/g, '');
+  }
   const sources = [...xml.matchAll(/<source>([\s\S]*?)<\/source>/g)]
     .map((match) => decodeXml(match[1]).trim())
     .filter(Boolean);
