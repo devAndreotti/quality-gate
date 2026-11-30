@@ -27,7 +27,7 @@
 ![Banner do Quality Gate](./Banner.png)
 
 <p align="center">
-  <a href="https://devandreotti.github.io/quality-gate/guia.html"><b>📖 Guia completo do qg</b></a>: o que é, como instalar, modos company e personal, os 17 comandos e como usar com IA.
+  <a href="https://devandreotti.github.io/quality-gate/guia.html"><b>📖 Guia completo do qg</b></a>: o que é, como instalar, modos company e personal, os 18 comandos e como usar com IA.
 </p>
 
 > "Software de verdade precisa de garantias matemáticas na base, não de promessas de LLMs. IA auxilia nas exceções; CPU pura e determinismo cuidam do portão." (filosofia Akita Way)
@@ -41,7 +41,7 @@
 O que ele faz:
 
 1. **Valida antes do push**: `qg pr` roda install, lint, testes, build, ratchet e segredos numa passada; `qg pr --staged` checa só o que está em stage.
-2. **Não deixa a qualidade cair**: o ratchet (`qg coverage`) compara cobertura e tamanho de arquivo com `scripts/baseline.json`, e `qg diff` exige cobertura nas linhas que o PR mudou.
+2. **Não deixa a qualidade cair**: o ratchet (`qg coverage`) compara cobertura e tamanho de arquivo com `scripts/baseline.json`, e `qg diff` exige cobertura nas linhas que o PR mudou (JS/TS pelo `lcov.info` e diff coverage em Python via coverage.xml).
 3. **Olha só o que é novo**: segredos falham só em vazamento novo (baseline com impressão digital), e lint e duplicação são cobrados só nas linhas adicionadas (`qg newcode`, `qg newdup`).
 4. **Acompanha o PR e a frota**: `qg snapshot` e `qg babysit` dizem se o PR está pronto e qual o próximo passo; `qg fleet` mostra vários repos de uma vez, com nota do OpenSSF Scorecard.
 
@@ -170,7 +170,7 @@ O catálogo fica em [`scripts/lib/catalog.cjs`](./scripts/lib/catalog.cjs). O in
 | `qg.cjs`, `init.cjs`, `doctor.cjs`, `configure-project.cjs`, `bootstrap-repo.cjs`, `setup.js` | core | CLI, instalação, diagnóstico e GitHub |
 | `quality-gate.js`, `diff-coverage-gate.cjs`, `test-coverage-ci.cjs`, `check-syntax.cjs` | core | Ratchet, cobertura do diff, sintaxe |
 | `local-validate.cjs`, `secret-scan.cjs`, `commit-lint.cjs`, `git-hooks.cjs`, `hook.cjs` | core | Validação local, segredos, commits, hooks |
-| `pr-comment.js`, `pr-size.cjs`, `pr-snapshot.cjs`, `babysit-loop.cjs`, `ci-diagnose.cjs` | core | PR e CI |
+| `pr-comment.js`, `pr-rules.cjs`, `pr-size.cjs`, `pr-snapshot.cjs`, `babysit-loop.cjs`, `ci-diagnose.cjs` | core | PR e CI |
 | `new-code-findings.cjs`, `new-code-duplication.cjs`, `lockfile-new-deps.cjs`, `flaky-detect.cjs`, `pr-ai-review.cjs`, `pr-inline-suggest.cjs` | core | Workflows extras (advisory) |
 | `dashboard.cjs`, `dashboard-tui.mjs`, `dashboard-publish.cjs`, `menu-tui.mjs`, `build-tui.mjs`, `qg-status.cjs` | core | Painéis |
 | `fleet-github.cjs`, `fleet.cjs`, `dependabot-consolidate.cjs`, `docker-gate.cjs`, `metrics-snapshot.cjs`, `license-audit.cjs`, `install-scripts-audit.cjs` | core | Frota, Docker, auditorias |
@@ -212,11 +212,12 @@ npm run qg -- help     # lista os comandos
 |---|---|---|
 | Validar | `qg pr [--staged]` | Validação do PR: install, lint, testes, build, ratchet e segredos. `--staged`: só o index (secret-scan, prettier e eslint em paralelo) |
 | | `qg coverage [check\|report\|update]` | Ratchet: cobertura e tamanho de arquivo contra `scripts/baseline.json`. `update` aceita os números atuais; `--sarif <arq>` grava SARIF |
-| | `qg diff [--base origin/main]` | Cobertura só das linhas que mudaram, contra a branch base |
-| | `qg newcode [--strict] [--json]` | ESLint só nas linhas que o PR adicionou |
+| | `qg diff [--base origin/main] [--coverage <arquivo>]` | Cobertura só das linhas que mudaram, contra a branch base. Lê LCOV ou Cobertura XML (diff coverage em Python via coverage.xml) |
+| | `qg newcode [--sarif <arquivo>]... [--strict] [--json]` | Achados (ESLint, ruff, SARIF) só nas linhas que o PR adicionou |
 | | `qg newdup [--strict] [--report <json>]` | Clones do jscpd que envolvem linhas adicionadas |
 | | `qg secrets --all\|--diff\|--history` | Chaves, tokens e senhas, com baseline (ver abaixo) |
 | | `qg commits` | Mensagens no padrão Conventional Commits |
+| | `qg rules` | Regras de PR do repo (`ci.prRules`): arquivos, tamanho, título, corpo e labels |
 | Painéis | `qg dashboard` | Painel ao vivo no terminal: ratchet, CI da branch base e PR (`r` atualiza, `h` abre o HTML, `q` sai) |
 | | `qg html` | Gera `.quality-gate/reports/dashboard.html` e abre no navegador |
 | | `qg snapshot [--pr N]` | Grava o estado do PR da branch em `.quality-gate/reports/pr-snapshot.json` |
@@ -297,9 +298,20 @@ qg fleet open   # reabre o HTML sem consultar o GitHub
   <img src="./docs/images/qg-help-secrets.png" alt="qg help secrets: baseline, qg:allow e SARIF" width="80%" />
 </p>
 
+### Segredos: regras e verificação ativa
+
+- O scan tem 73 regras dos provedores mais comuns (GitHub, GitLab, AWS, GCP, Azure, Slack, Stripe, OpenAI, Anthropic, Hugging Face, npm, PyPI, Docker Hub, chaves privadas e outras). Os padrões das regras são inspirados no [gitleaks](https://github.com/gitleaks/gitleaks) (MIT, Zachary Rice).
+- `qg secrets --verify` pergunta ao provedor se cada credencial achada ainda vale (GitHub, Slack, Stripe, OpenAI e npm) e marca o achado como `ativo`, `inativo` ou `não verificado`. Ativo vira severidade crítica: revogue agora. **Atenção:** `--verify` manda a credencial para o provedor dela, e para nenhum outro lugar. É opcional, nunca roda no CI gerado, faz um pedido por segredo distinto (timeout de 5 s, sem retry, no máximo `--verify-limit`, padrão 20) e nunca imprime nem grava o valor.
+
 ### Código novo
 
-`qg newcode` roda o ESLint nos `.js`/`.cjs`/`.mjs` alterados e lista só os achados em linhas que o PR adicionou; achados antigos são contados, não listados. `qg newdup` faz o mesmo com os clones do jscpd (relatório em `.quality-gate/reports/jscpd/`); sem jscpd no projeto, pula com aviso. O modo vem da policy:
+`qg newcode` lista só os achados em linhas que o PR adicionou, com o nome da ferramenta em cada um; achados antigos são contados, não listados.
+
+- **ESLint**: `.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`, `.tsx` alterados. A config do projeto decide o que é lintado; arquivo fora dela aparece como "Não analisado".
+- **Ruff**: `.py` alterados, com `ruff check --output-format json`. Usa o ruff do `.venv/` ou `venv/` do projeto (inclusive o que o `uv sync` cria) e, se o `pyproject.toml` cita `ruff` ou há `ruff.toml`, o `ruff` do PATH. Sem ruff, pula com aviso e não falha.
+- **SARIF**: `--sarif <arquivo>` (repetível) filtra os results de qualquer ferramenta (Semgrep, CodeQL, golangci-lint...). O arquivo é relativo à raiz do repo; o `uri` de cada result pode ser relativo, `file:///` ou com `\` do Windows.
+
+`qg newdup` faz o mesmo com os clones do jscpd (relatório em `.quality-gate/reports/jscpd/`); sem jscpd no projeto, pula com aviso. O modo vem da policy:
 
 ```json
 { "ci": { "newCodeFindings": "advisory" } }
@@ -326,13 +338,85 @@ qg fleet open   # reabre o HTML sem consultar o GitHub
 | `project.surfaces` | Stacks do repo (`node` ou `python-uv`), pasta raiz e se cada uma é obrigatória |
 | `ci.requiredChecks` / `ci.advisoryChecks` | Jobs que precisam estar verdes / que só informam |
 | `ci.coverageRatchet`, `ci.maxFileLines` | Liga o ratchet; máximo de linhas por arquivo |
-| `ci.diffCoverage` | `enabled`, `minPercentage`, `blockOnFailure` da cobertura do diff |
+| `ci.diffCoverage` | `enabled`, `minPercentage`, `blockOnFailure` da cobertura do diff. Relatórios lidos: `coverage/lcov.info`, `coverage.xml`, `coverage/coverage.xml` e `coverage/cobertura-coverage.xml` (todos os que existirem), ou `--coverage <arquivo>`. Em Python ficam de fora `test_*.py`, `*_test.py`, `tests/`, `conftest.py`, `.venv/`, `venv/` e `__pycache__/` |
 | `ci.newCodeFindings` | `advisory` ou `block` para `qg newcode` e `qg newdup` |
 | `ci.prSize` | Limite de linhas alteradas no PR |
+| `ci.prRules` | Regras de PR declarativas (`qg rules`): mudou X sem Y, caminhos proibidos, tamanho, título, corpo e labels |
 | `ci.architectureBoundary`, `ci.aiEvals` | Gates experimentais (fronteiras e evals de IA) |
 | `secretScan.entropy` | Avisos de alta entropia no scan de segredos |
 | `install` | Opções do último `qg init` (`mode`, `branches`, `runsOn`, `experimental`, `secretScanIgnore`, `sonar`) |
 | `github`, `bootstrap`, `dockerImageDoctor`, `localValidation` | Proteção de branch, arquivos de bootstrap, gate de Docker e validação local |
+
+#### Regras de PR (`ci.prRules`)
+
+Regras do próprio repo, no espírito do danger-js, mas declarativas: o gate não executa código do projeto. Cada regra tem `id`, `level` (`warn` avisa, `fail` reprova com exit 1), `message` e uma ou mais condições. A regra dispara quando **todas** as condições valem.
+
+| Condição | Dispara quando |
+|---|---|
+| `changed: [globs]` | algum arquivo alterado casa |
+| `notChanged: [globs]` | nenhum arquivo alterado casa |
+| `whenChanged` + `requireChanged` | mudou algo de `whenChanged` e nada de `requireChanged` |
+| `forbidChanged: [globs]` | algum arquivo alterado casa (o relatório lista quais) |
+| `maxFiles: n` | mais de `n` arquivos alterados |
+| `maxLines: n` | mais de `n` linhas alteradas (lockfiles, `dist/`, `build/` e `coverage/` não contam) |
+| `titlePattern: "regex"` | o título do PR não casa |
+| `bodyRequired: true` | o corpo do PR está vazio |
+| `labelsRequired: [labels]` | falta alguma label |
+
+Glob: `**` atravessa pastas, `*` não, e o padrão vale para o caminho inteiro a partir da raiz (`CHANGELOG.md` só na raiz; `**/package.json` em qualquer pasta).
+
+```json
+{
+  "ci": {
+    "prRules": [
+      {
+        "id": "src-sem-teste",
+        "level": "warn",
+        "message": "Mudou src/ sem mexer em teste",
+        "whenChanged": ["src/**"],
+        "requireChanged": ["**/*.test.*"]
+      },
+      {
+        "id": "lockfile",
+        "level": "fail",
+        "message": "package.json mudou e o lockfile não",
+        "whenChanged": ["package.json"],
+        "requireChanged": ["package-lock.json"]
+      },
+      {
+        "id": "migracao-changelog",
+        "level": "fail",
+        "message": "Migração nova precisa de entrada no CHANGELOG",
+        "whenChanged": ["migrations/**"],
+        "requireChanged": ["CHANGELOG.md"]
+      },
+      { "id": "dist", "level": "fail", "message": "dist/ é gerado no build", "forbidChanged": ["dist/**"] },
+      { "id": "pr-grande", "level": "warn", "message": "PR grande: divida se der", "maxLines": 600 },
+      {
+        "id": "src-grande",
+        "level": "fail",
+        "message": "Mais de 20 arquivos de src/ num PR só",
+        "changed": ["src/**"],
+        "maxFiles": 20
+      },
+      {
+        "id": "titulo",
+        "level": "fail",
+        "message": "Título no padrão Conventional Commits",
+        "titlePattern": "^(feat|fix|docs|chore|refactor|test|ci|perf|build)(\\(.+\\))?!?: .+"
+      },
+      { "id": "descricao", "level": "warn", "message": "Descreva o PR", "bodyRequired": true },
+      { "id": "area", "level": "warn", "message": "Marque a área do PR", "labelsRequired": ["area"] }
+    ]
+  }
+}
+```
+
+- `qg rules` roda contra `origin/<branch base>`; `--base <ref>` troca a base, `--json` imprime o resultado e `--sarif <arquivo>` grava SARIF (`qg-pr-rules`).
+- Título, corpo e labels vêm do `gh pr view`. Sem `gh` ou sem PR, as regras com `titlePattern`, `bodyRequired` ou `labelsRequired` são puladas com aviso; as outras rodam.
+- No CI, o passo "Regras de PR" roda só em pull request e lê os dados do PR do próprio evento. Sem `ci.prRules`, imprime `SKIPPED`.
+- Regra inválida (chave desconhecida, sem condição, regex que não compila, `whenChanged` sem `requireChanged`) sai com 2 e diz qual regra e qual campo.
+- Trocar label ou editar o título não reroda o workflow; o próximo push reavalia.
 
 ### Extras advisory
 
