@@ -26,7 +26,7 @@ const TEST_ARGS = [
   '--test-reporter-destination=coverage/lcov.info',
   'src/**/*.test.js',
 ];
-const TOKEN_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const TOKEN_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; // qg:allow alfabeto do token falso
 
 // Ambiente dos comandos: sem GIT_* (um hook do git ou o CI apontariam o git para outro repo),
 // sem cor e sem QG_USE_CHECKOUT (o qg tem de delegar para a cópia instalada, como no uso real).
@@ -108,6 +108,7 @@ function writeFiles(dir, files) {
 
 // Passos em ordem. setup: falhou, para tudo (os seguintes não fariam sentido).
 // expect: { code, has: [RegExp], lacks: [string], file: { path, has: [RegExp] } }.
+/** @returns {Array<Record<string, any>>} */
 function buildSteps(ctx) {
   const node = process.execPath;
   const git = (title, args, extra = {}) => ({ title, cmd: 'git', args, setup: true, ...extra });
@@ -202,6 +203,11 @@ function buildSteps(ctx) {
 }
 
 // Confere um passo já rodado. result: { status, stdout, stderr, error }; readFile(caminho) ou null.
+/**
+ * @param {Record<string, any>} step
+ * @param {Record<string, any>} result
+ * @param {(file: string) => string | null} [readFile]
+ */
 function evaluateStep(step, result, readFile = () => null) {
   const expect = step.expect || { code: 0 };
   const out = `${result.stdout || ''}\n${result.stderr || ''}`;
@@ -273,7 +279,8 @@ function parseArgs(argv) {
   return args;
 }
 
-function main(argv = process.argv.slice(2), log = console.log) {
+// steps (testes): troca a lista de passos; os comandos continuam reais.
+function main(argv = process.argv.slice(2), log = console.log, steps = buildSteps) {
   let args;
   try {
     args = parseArgs(argv);
@@ -286,7 +293,7 @@ function main(argv = process.argv.slice(2), log = console.log) {
   const ctx = { dir, env: cleanEnv(), token: fakeGithubToken() };
   log(`Teste de ponta a ponta do quality gate (Node ${process.version}, ${process.platform})`);
   const results = [];
-  for (const step of buildSteps(ctx)) {
+  for (const step of steps(ctx)) {
     const result = runStep(step, ctx);
     results.push(result);
     if (!result.ok && step.setup) break;

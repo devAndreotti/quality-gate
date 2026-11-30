@@ -97,6 +97,7 @@ function readTestFirstMode(root, readFile) {
   return mode;
 }
 
+/** @param {{ commits: any[], mode: string, base?: string }} input */
 function evaluate({ commits, mode, base }) {
   const { files, counts } = analyzeCommits(commits);
   const summary = {

@@ -211,3 +211,54 @@ test('e2e-smoke: checklist OK/FAIL com motivo e placar; argumento desconhecido s
   );
   assert.match(lines[0], /argumento desconhecido: --nope/);
 });
+
+test('e2e-smoke: main roda passos reais, para no setup que falha, apaga a pasta ou mantém com --keep', () => {
+  const node = process.execPath;
+  let seen = null;
+  const steps = (ctx) => {
+    seen = ctx.dir;
+    return [
+      { title: 'eco', cmd: node, args: ['-e', 'console.log("oi")'], expect: { code: 0, has: [/oi/] } },
+      {
+        title: 'preparo quebra',
+        cmd: node,
+        args: [],
+        setup: true,
+        before: () => {
+          throw new Error('sem disco');
+        },
+      },
+      { title: 'nunca roda', cmd: node, args: ['-e', ''] },
+    ];
+  };
+  const lines = [];
+  assert.equal(
+    smoke.main([], (t) => lines.push(t), steps),
+    1,
+  );
+  assert.match(lines[1], /OK {3}eco/);
+  assert.match(lines[1], /FAIL preparo quebra[\s\S]*sem disco/);
+  assert.doesNotMatch(lines[1], /nunca roda/);
+  assert.equal(fs.existsSync(seen), false, 'pasta apagada');
+
+  const kept = [];
+  const gitAdd = () => [
+    { title: 'git init', cmd: 'git', args: ['init', '-q'] },
+    {
+      title: 'add com before',
+      cmd: 'git',
+      args: ['status', '--short'],
+      before: () => ['add', '-A'],
+      expect: { code: 0, file: { path: 'nada.txt' } },
+    },
+  ];
+  assert.equal(
+    smoke.main(['--keep'], (t) => kept.push(t), gitAdd),
+    1,
+  );
+  assert.match(kept[1], /nada\.txt não foi gravado/);
+  assert.match(kept.at(-1), /^pasta mantida: /);
+  const dir = kept.at(-1).slice('pasta mantida: '.length);
+  assert.ok(fs.existsSync(path.join(dir, '.git')));
+  fs.rmSync(dir, { recursive: true, force: true });
+});

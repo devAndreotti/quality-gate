@@ -61,6 +61,7 @@ function score(mutants) {
   return { detected, undetected, valid, pct: valid ? Math.round((detected / valid) * 1000) / 10 : null };
 }
 
+/** @param {{ mutants: any[], mode: string, minScore: number, base?: string | null }} input */
 function evaluate({ mutants, mode, minScore, base }) {
   const s = score(mutants);
   const survivors = mutants.filter((m) => UNDETECTED.includes(m.status));
