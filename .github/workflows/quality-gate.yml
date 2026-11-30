@@ -92,6 +92,17 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
+      # Regras declarativas do repo (ci.prRules). Sem regras: imprime SKIPPED e sai 0.
+      # Título, corpo e labels vão pelo env (nunca interpolados no shell).
+      - name: Regras de PR
+        if: github.event_name == 'pull_request'
+        run: node scripts/pr-rules.cjs --base "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+
       # Lint real: ESLint 9 (eslint.config.js). Qualquer erro reprova o job.
       - name: ESLint
         run: npm run lint
