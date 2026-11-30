@@ -18,8 +18,10 @@ O `qg newcode` passa a mandar ao ESLint os `.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`,
 ### User Story 2 - Ruff em projetos Python (Priority: P1)
 
 Com `.py` alterado, o script roda `ruff check --output-format json --no-fix --force-exclude` só nesses arquivos e filtra para as linhas adicionadas. Ordem de busca do ruff:
-1. binário do venv do projeto (`.venv/` ou `venv/`, `bin/ruff` ou `Scripts/ruff.exe`);
-2. se o projeto configura o ruff (`pyproject.toml` que cita `ruff`, `ruff.toml` ou `.ruff.toml`): `uv run --no-sync ruff`, depois `ruff` do PATH.
+1. binário do venv do projeto (`.venv/` ou `venv/`, `bin/ruff` ou `Scripts/ruff.exe`); o `.venv` que o `uv sync` cria entra aqui;
+2. se o projeto configura o ruff (`pyproject.toml` que cita `ruff`, `ruff.toml` ou `.ruff.toml`): `ruff` do PATH (inclusive `uv tool install ruff`).
+
+O script não usa `uv run`: ele cria `.venv` no projeto como efeito colateral (visto no teste real).
 
 Sem ruff, pula com aviso e não falha. Ruff que roda e sai com erro (exit 2) é erro (exit 2), como o ESLint.
 

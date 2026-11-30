@@ -9,7 +9,7 @@
 
 ## Phase 2: US2 - Ruff (P1)
 
-- [X] T003 [US2] Teste: JSON do ruff (fixture) com linha nova e antiga; venv primeiro; uv "Failed to spawn" e ENOENT caem para o próximo; sem ruff = pulado com aviso; exit 2 do ruff = erro
+- [X] T003 [US2] Teste: JSON do ruff (fixture) com linha nova e antiga; venv primeiro; ENOENT cai para o ruff do PATH; sem ruff = pulado com aviso; exit 2 do ruff = erro
 - [X] T004 [US2] `runRuff` e `ruffToItems`
 
 ## Phase 3: US3 - SARIF (P1)
