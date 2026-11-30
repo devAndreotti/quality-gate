@@ -39,7 +39,8 @@ function detectDockerProject(projectRoot) {
 
   return {
     root,
-    hasDocker: dockerfiles.length > 0 || composeFiles.length > 0 || dockerignoreFiles.length > 0,
+    // Só compose (Postgres/Redis de desenvolvimento) não é imagem do projeto: sem Dockerfile, o gate pula.
+    hasDocker: dockerfiles.length > 0,
     dockerfiles,
     composeFiles,
     dockerignoreFiles,

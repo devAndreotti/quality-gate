@@ -150,3 +150,13 @@ test('runDockerGate refuses scriptPath that resolves inside the scanned project'
   assert.match(result.reason, /recusado por seguranca/);
   assert.equal(invoked, false);
 });
+
+test('detectDockerProject: compose sem Dockerfile (infra de desenvolvimento) não liga o gate', () => {
+  const project = tempProject();
+  fs.writeFileSync(path.join(project, 'docker-compose.yml'), 'services:\n  redis:\n    image: redis:7\n');
+
+  const detected = detectDockerProject(project);
+
+  assert.equal(detected.hasDocker, false);
+  assert.equal(detected.composeFiles.length, 1);
+});
