@@ -17,7 +17,7 @@ const INACTIVE = 'inativo';
 const UNVERIFIED = 'não verificado';
 
 // Outros provedores também usam "sk-": só vai para a OpenAI a chave com marca da OpenAI.
-const OPENAI_MARK = /^sk-(?:proj|svcacct|admin)-|T3BlbkFJ/;
+const OPENAI_MARK = /(?:^sk-(?:proj|svcacct|admin)-)|(?:T3BlbkFJ)/;
 const SLACK_INACTIVE = new Set([
   'invalid_auth',
   'not_authed',

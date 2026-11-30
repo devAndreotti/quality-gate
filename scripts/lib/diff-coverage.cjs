@@ -202,7 +202,7 @@ function calculateDiffCoverage({ diffText, lcovText, minDiffCoverage = 80 }) {
 const GATED_SOURCE_PATTERN = /\.(?:c|m)?js$|\.(?:ts|tsx|jsx|py)$/;
 // .semgrep/ guarda amostras vulneráveis de propósito (fixtures de regra), não código de produção.
 const EXCLUDED_PATH_PATTERN =
-  /(?:^|\/)(?:node_modules|coverage|dist|build|\.semgrep|\.venv|venv|__pycache__)\/|\.(?:test|spec)\.[a-zA-Z0-9]+$/;
+  /(?:(?:^|\/)(?:node_modules|coverage|dist|build|\.semgrep|\.venv|venv|__pycache__)\/)|(?:\.(?:test|spec)\.[a-zA-Z0-9]+$)/;
 // Testes Python (convenções do pytest): test_*.py, *_test.py, conftest.py e tudo sob tests/.
 const PYTHON_TEST_PATTERN = /(?:^|\/)(?:tests\/.*|test_[^/]*|[^/]*_test|conftest)\.py$/;
 

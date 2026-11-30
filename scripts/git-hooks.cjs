@@ -13,7 +13,7 @@ const DEFAULT_HOOK = 'pre-push';
 // O git diz onde lê os hooks: respeita core.hooksPath e, num worktree, aponta para os hooks
 // compartilhados (o git ignora <gitdir>/worktrees/<nome>/hooks). Sem git, cai na leitura do .git.
 function gitHooksPath(root) {
-  const proc = spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: root, encoding: 'utf8' });
+  const proc = spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: root, encoding: 'utf8' }); // NOSONAR git do PATH, como no resto do gate
   if (proc.status !== 0 || !proc.stdout.trim()) return null;
   return path.resolve(root, proc.stdout.trim());
 }

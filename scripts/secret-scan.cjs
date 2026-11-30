@@ -720,9 +720,15 @@ async function main(argv = process.argv.slice(2), io = {}) {
 }
 
 if (require.main === module) {
-  main().then((code) => {
-    process.exitCode = code;
-  });
+  main().then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error) => {
+      console.error(error && error.message ? error.message : error);
+      process.exitCode = 2;
+    },
+  );
 }
 
 module.exports = {

@@ -17,7 +17,7 @@ function canonicalJson(value) {
   }
   if (value && typeof value === 'object') {
     return `{${Object.keys(value)
-      .sort()
+      .sort() // NOSONAR JSON canônico precisa da ordem por código, não da do idioma
       .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
       .join(',')}}`;
   }
