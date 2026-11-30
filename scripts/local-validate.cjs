@@ -3,6 +3,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { NODE_COMMANDS, detectPackageManager } = require('./lib/package-manager.cjs');
+const { readProjectPolicy } = require('./lib/policy.cjs');
 const { toolReportPath } = require('./lib/sarif.cjs');
 
 function parseArgs(argv) {
@@ -60,6 +61,15 @@ function secretScanIgnore(projectRoot) {
     return policy.install?.secretScanIgnore || [];
   } catch {
     return [];
+  }
+}
+
+// Policy ilegível: o passo roda e o próprio test-first acusa o erro (exit 2).
+function testFirstMode(projectRoot) {
+  try {
+    return readProjectPolicy(projectRoot)?.ci?.testFirst ?? 'off';
+  } catch {
+    return 'advisory';
   }
 }
 
@@ -281,6 +291,21 @@ function buildValidationPlan(options = {}) {
         requiresFile: path.join(scriptsRoot, 'pr-rules.cjs'),
       }),
     );
+    // ci.testFirst (spec 012): off (padrão) fica fora; advisory e block rodam com --report.
+    if (testFirstMode(projectRoot) !== 'off') {
+      const firstArgs = [
+        '--report',
+        displayPath(path.relative(projectRoot, toolReportPath(projectRoot, 'testfirst'))),
+      ];
+      commands.push(
+        command('test-first', projectRoot, `node scripts/test-first.cjs ${firstArgs.join(' ')}`, {
+          artifact: path.join(reportsRoot, 'test-first.log'),
+          file: process.execPath,
+          args: [path.join(scriptsRoot, 'test-first.cjs'), ...firstArgs],
+          requiresFile: path.join(scriptsRoot, 'test-first.cjs'),
+        }),
+      );
+    }
   }
   commands.push(
     // Repo de empresa não recebe o qg-init: sem baseline/cobertura nem os

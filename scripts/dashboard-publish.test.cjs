@@ -166,7 +166,7 @@ test('renderTools: um cartão por ferramenta, cor pelo resultado, detalhes escap
     },
     '/repo',
   );
-  assert.equal((html.match(/<div class="card /g) || []).length, 4);
+  assert.equal((html.match(/<div class="card /g) || []).length, 5);
   assert.match(
     html,
     /<div class="card ok"><div class="card-title">Cobertura do diff<\/div><div class="card-value">95%/,

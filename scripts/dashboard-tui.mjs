@@ -26953,7 +26953,8 @@ var require_sarif = __commonJS({
       diff: "diff-coverage.json",
       newcode: "new-code.json",
       secrets: "secrets.json",
-      rules: "pr-rules.json"
+      rules: "pr-rules.json",
+      testfirst: "test-first.json"
     };
     function toolReportPath(root2, key) {
       return path2.join(root2, ".quality-gate", "reports", TOOL_REPORTS[key]);
@@ -27507,12 +27508,32 @@ var require_dashboard = __commonJS({
         details
       };
     }
+    function testFirstSummary(report) {
+      const base = { key: "testfirst", title: "Teste antes", details: [] };
+      if (!report) return missing(base, "testfirst");
+      const early = skippedOrError(base, report);
+      if (early) return early;
+      const c = report.counts || {};
+      const details = (report.files || []).filter((f) => f.verdict === "depois").map((f) => ({
+        tone: report.status === "failed" ? "fail" : "warn",
+        text: `${f.file}: teste depois do c\xF3digo`
+      }));
+      if (c["sem-teste"]) details.push({ tone: "other", text: `${c["sem-teste"]} arquivo(s) sem teste no PR` });
+      return {
+        ...base,
+        tone: { passed: "ok", warned: "warn", failed: "fail" }[report.status] || "other",
+        value: String(c.depois || 0),
+        caption: `teste depois do c\xF3digo \xB7 antes ${c.antes || 0} \xB7 junto ${c.junto || 0} \xB7 ${report.mode}`,
+        details
+      };
+    }
     function toolSummaries2(tools = {}) {
       return [
         diffSummary(tools.diff),
         newCodeSummary(tools.newcode),
         secretsSummary(tools.secrets),
-        rulesSummary(tools.rules)
+        rulesSummary(tools.rules),
+        testFirstSummary(tools.testfirst)
       ];
     }
     function collectState2(root2) {
