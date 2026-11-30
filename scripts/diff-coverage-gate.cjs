@@ -1,18 +1,27 @@
 #!/usr/bin/env node
 // diff-coverage-gate.cjs — exige cobertura nas linhas novas de um PR.
 //
-// Uso (CI, em PR):  node scripts/diff-coverage-gate.cjs --base <sha-ou-ref>
+// Uso (CI, em PR):  node scripts/diff-coverage-gate.cjs --base <sha-ou-ref> [--coverage <arquivo>]
+// Cobertura:        LCOV ou Cobertura XML, detectado pelo conteúdo. Sem --coverage,
+//                   lê todos os que existirem em DEFAULT_COVERAGE_FILES (projeto misto).
 // Configuração:     .quality-gate/policy.json -> ci.diffCoverage
 //                   { enabled, minPercentage, blockOnFailure }
 //
-// Falha fechada: sem LCOV ou sem histórico git, o gate retorna erro (exit 1),
-// e nunca passa em silêncio.
+// Falha fechada: sem relatório ou sem histórico git, o gate retorna erro (exit 1),
+// e nunca passa em silêncio. Formato de cobertura desconhecido sai com 2.
 
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { evaluateDiffCoverage } = require('./lib/diff-coverage.cjs');
+const { evaluateDiffCoverage, mergeCoverageMaps, parseCoverageReport } = require('./lib/diff-coverage.cjs');
+
+const DEFAULT_COVERAGE_FILES = [
+  'coverage/lcov.info',
+  'coverage.xml',
+  'coverage/coverage.xml',
+  'coverage/cobertura-coverage.xml',
+];
 
 const DEFAULT_CONFIG = { enabled: false, minPercentage: 90, blockOnFailure: true };
 
@@ -26,15 +35,15 @@ function parseArgs(argv = process.argv.slice(2)) {
   const args = {
     root: process.cwd(),
     base: process.env.BASE_SHA || 'origin/main',
-    lcov: 'coverage/lcov.info',
+    coverage: [],
     json: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--base') args.base = argv[++i];
     else if (arg.startsWith('--base=')) args.base = arg.slice('--base='.length);
-    else if (arg === '--lcov') args.lcov = argv[++i];
-    else if (arg.startsWith('--lcov=')) args.lcov = arg.slice('--lcov='.length);
+    else if (arg === '--coverage' || arg === '--lcov') args.coverage.push(argv[++i]);
+    else if (/^--(?:coverage|lcov)=/.test(arg)) args.coverage.push(arg.slice(arg.indexOf('=') + 1));
     else if (arg === '--root') args.root = argv[++i];
     else if (arg === '--json') args.json = true;
   }
@@ -52,7 +61,36 @@ function runDiffCoverageGate(options = {}) {
   }
 
   const exec = options.execFileSync || childProcess.execFileSync;
-  const lcovPath = path.resolve(root, options.lcov || 'coverage/lcov.info');
+
+  let reports;
+  if (options.lcovText !== undefined) {
+    reports = [{ label: 'lcovText', text: options.lcovText }];
+  } else {
+    const explicit = [].concat(options.coverage || [], options.lcov || []);
+    const candidates = (explicit.length ? explicit : DEFAULT_COVERAGE_FILES).map((file) =>
+      path.resolve(root, file),
+    );
+    const found = candidates.filter((file) => fs.existsSync(file));
+    // Explícito: todos têm que existir. Automático: basta um dos caminhos padrão.
+    const missing =
+      explicit.length || !found.length ? candidates.filter((file) => !found.includes(file)) : [];
+    if (missing.length) {
+      return {
+        status: 'error',
+        reason: `relatorio de cobertura nao encontrado (${missing.join(', ')}). Gere LCOV com: node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info scripts/*.test.cjs; ou Cobertura com: pytest --cov --cov-report=xml:coverage/coverage.xml`,
+      };
+    }
+    reports = found.map((file) => ({ label: file, text: fs.readFileSync(file, 'utf8') }));
+  }
+
+  let coverageMap;
+  try {
+    coverageMap = mergeCoverageMaps(
+      reports.map((report) => parseCoverageReport(report.text, report.label).map),
+    );
+  } catch (err) {
+    return { status: 'error', code: 2, reason: err.message };
+  }
 
   let diffText = options.diffText;
   if (diffText === undefined) {
@@ -71,26 +109,21 @@ function runDiffCoverageGate(options = {}) {
     }
   }
 
-  let lcovText = options.lcovText;
-  if (lcovText === undefined) {
-    if (!fs.existsSync(lcovPath)) {
-      return {
-        status: 'error',
-        reason: `LCOV nao encontrado em ${lcovPath}. Gere com: node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info scripts/*.test.cjs`,
-      };
-    }
-    lcovText = fs.readFileSync(lcovPath, 'utf8');
-  }
-
   const result = evaluateDiffCoverage({
     diffText,
-    lcovText,
+    coverageMap,
     minDiffCoverage: config.minPercentage,
     include: config.include || [],
   });
   const blocking = config.blockOnFailure !== false;
   const status = result.passed ? 'passed' : blocking ? 'failed' : 'advisory';
-  return { status, blocking, base: options.base, ...result };
+  return {
+    status,
+    blocking,
+    base: options.base,
+    coverageFiles: reports.map((report) => report.label),
+    ...result,
+  };
 }
 
 function formatReport(result) {
@@ -119,9 +152,16 @@ function main() {
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else console.log(formatReport(result));
   const failed = result.status === 'error' || result.status === 'failed';
-  process.exitCode = failed ? 1 : 0;
+  process.exitCode = result.code || (failed ? 1 : 0);
 }
 
 if (require.main === module) main();
 
-module.exports = { DEFAULT_CONFIG, formatReport, parseArgs, readConfig, runDiffCoverageGate };
+module.exports = {
+  DEFAULT_CONFIG,
+  DEFAULT_COVERAGE_FILES,
+  formatReport,
+  parseArgs,
+  readConfig,
+  runDiffCoverageGate,
+};
