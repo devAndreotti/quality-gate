@@ -6,8 +6,8 @@ const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { buildSarif, writeSarif } = require('./lib/sarif.cjs');
-const { verifyFindings } = require('./lib/secret-verify.cjs');
+const { buildSarif, writeJson, writeSarif } = require('./lib/sarif.cjs');
+const { ACTIVE, INACTIVE, UNVERIFIED, verifyFindings } = require('./lib/secret-verify.cjs');
 
 const { SECRET_PATTERNS } = require('./lib/secret-rules.cjs');
 
@@ -481,6 +481,7 @@ const HELP = `Uso: node scripts/secret-scan.cjs [--all|--diff|--history] [opçõ
   --diff                só o que está em stage e os arquivos novos
   --history             linhas adicionadas em todo o histórico do git
   --json                saída em JSON
+  --report <arquivo>    grava o mesmo JSON num arquivo (o qg usa .quality-gate/reports/secrets.json)
   --sarif <arquivo>     grava SARIF (qg-secrets)
   --baseline <arquivo>  baseline (padrão .quality-gate/secrets-baseline.json)
   --update-baseline     aceita os achados atuais (só com --all)
@@ -508,6 +509,7 @@ function parseArgs(argv = process.argv.slice(2)) {
     else if (arg === '--all') args.mode = 'all';
     else if (arg === '--history') args.mode = 'history';
     else if (arg === '--json') args.json = true;
+    else if (arg === '--report') args.report = argv[++i];
     else if (arg === '--root' || arg === '--project') args.root = argv[++i];
     else if (arg.startsWith('--root=')) args.root = arg.slice('--root='.length);
     else if (arg.startsWith('--project=')) args.root = arg.slice('--project='.length);
@@ -625,7 +627,15 @@ function finishScan(state, options) {
     unusedAllowed,
     skippedCount: skipped.length,
     skipped,
+    rulesCount: SECRET_PATTERNS.length,
   };
+}
+
+// Contagem do --verify por resultado (ativo, inativo, não verificado), para o texto e o painel.
+function countVerification(findings) {
+  const counts = { [ACTIVE]: 0, [INACTIVE]: 0, [UNVERIFIED]: 0 };
+  for (const f of findings) if (f.verification in counts) counts[f.verification] += 1;
+  return counts;
 }
 
 function runSecretScan(options = {}) {
@@ -647,7 +657,11 @@ async function runSecretScanAsync(options = {}) {
   } finally {
     for (const f of [...state.findings, ...state.allowed]) delete f.secret;
   }
-  return { ...finishScan(state, options), verifyRequests: verified.requests };
+  return {
+    ...finishScan(state, options),
+    verifyRequests: verified.requests,
+    verification: countVerification(state.pending),
+  };
 }
 
 // policy.secretScan.entropy === false desliga entropia e base64. Policy ilegível: deixa ligado
@@ -659,6 +673,10 @@ function readEntropyPolicy(root) {
   } catch {
     return true;
   }
+}
+
+function verificationText(v) {
+  return `${v[ACTIVE] || 0} ativo · ${v[INACTIVE] || 0} inativo · ${v[UNVERIFIED] || 0} não verificado`;
 }
 
 // Devolve o código de saída. io.log e io.fetch são injetáveis (testes).
@@ -674,10 +692,12 @@ async function main(argv = process.argv.slice(2), io = {}) {
     return 2;
   }
   const result = args.verify ? await runSecretScanAsync({ ...args, fetch: io.fetch }) : runSecretScan(args);
+  if (args.report) writeJson(args.report, result);
   if (args.json) {
     log(JSON.stringify(result, null, 2));
   } else {
-    log(`\nSecret Scan (${result.mode}): ${result.status.toUpperCase()}`);
+    const rules = result.rulesCount ? ` · ${result.rulesCount} regras` : '';
+    log(`\nSecret Scan (${result.mode}): ${result.status.toUpperCase()}${rules}`);
     if (result.status === 'error') log(`  erro: ${result.error}`);
     if (result.status === 'baseline-updated') {
       log(`  ✅ baseline gravado: ${result.baselineCount} achado(s) em ${result.baselinePath}`);
@@ -714,6 +734,8 @@ async function main(argv = process.argv.slice(2), io = {}) {
   }
   if (result.verifyRequests !== undefined) {
     log(`  ℹ️  --verify: ${result.verifyRequests} pedido(s) aos provedores`);
+    const v = result.verification || {};
+    log(`  ${v[ACTIVE] ? '❌' : 'ℹ️ '} --verify: ${verificationText(v)}`);
   }
   if (result.status === 'error') return 2;
   return result.status === 'failed' ? 1 : 0;

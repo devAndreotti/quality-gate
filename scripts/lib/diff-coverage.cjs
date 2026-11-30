@@ -272,10 +272,15 @@ function evaluateDiffCoverage({ diffText, lcovText, coverageMap, minDiffCoverage
   let coveredLines = 0;
   const uncovered = [];
   const untestedFiles = [];
+  // Linhas novas por linguagem (JS/TS e Python), para o painel mostrar onde falta teste.
+  const byLanguage = {};
 
   for (const [file, lines] of addedLines.entries()) {
     if (!isGatedSource(file)) continue;
     if (include.length && !include.some((prefix) => file.startsWith(prefix))) continue;
+    const lang = file.endsWith('.py') ? 'python' : 'js';
+    byLanguage[lang] ||= { totalLines: 0, coveredLines: 0 };
+    const before = { total: totalLines, covered: coveredLines };
 
     const fileCoverage = findCoverageForFile(lcovMap, file);
     if (!fileCoverage) {
@@ -285,18 +290,23 @@ function evaluateDiffCoverage({ diffText, lcovText, coverageMap, minDiffCoverage
       totalLines += meaningful.length;
       for (const [lineNum] of meaningful)
         uncovered.push({ file, line: lineNum, status: 'no-coverage-record' });
-      continue;
-    }
-
-    for (const lineNum of lines.keys()) {
-      if (!fileCoverage.has(lineNum)) continue;
-      totalLines++;
-      if (fileCoverage.get(lineNum) > 0) {
-        coveredLines++;
-      } else {
-        uncovered.push({ file, line: lineNum, status: 'uncovered' });
+    } else {
+      for (const lineNum of lines.keys()) {
+        if (!fileCoverage.has(lineNum)) continue;
+        totalLines++;
+        if (fileCoverage.get(lineNum) > 0) {
+          coveredLines++;
+        } else {
+          uncovered.push({ file, line: lineNum, status: 'uncovered' });
+        }
       }
     }
+    byLanguage[lang].totalLines += totalLines - before.total;
+    byLanguage[lang].coveredLines += coveredLines - before.covered;
+  }
+  for (const [lang, stats] of Object.entries(byLanguage)) {
+    if (stats.totalLines === 0) delete byLanguage[lang];
+    else stats.pct = Number(((stats.coveredLines / stats.totalLines) * 100).toFixed(2));
   }
 
   const pct = totalLines === 0 ? 100 : Number(((coveredLines / totalLines) * 100).toFixed(2));
@@ -309,6 +319,7 @@ function evaluateDiffCoverage({ diffText, lcovText, coverageMap, minDiffCoverage
     minDiffCoverage,
     untestedFiles,
     uncovered,
+    byLanguage,
   };
 }
 

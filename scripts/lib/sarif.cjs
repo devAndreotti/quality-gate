@@ -55,9 +55,23 @@ function buildSarif({ tool, rules, results }) {
   };
 }
 
-function writeSarif(filePath, log) {
+// Grava JSON indentado criando a pasta (SARIF e os relatórios --report das ferramentas).
+function writeJson(filePath, data) {
   fs.mkdirSync(path.dirname(path.resolve(filePath)), { recursive: true });
-  fs.writeFileSync(filePath, `${JSON.stringify(log, null, 2)}\n`);
+  fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`);
+}
+const writeSarif = writeJson;
+
+// Último resultado de cada ferramenta (--report), lido pelo painel, pelo TUI e pelo HTML.
+const TOOL_REPORTS = {
+  diff: 'diff-coverage.json',
+  newcode: 'new-code.json',
+  secrets: 'secrets.json',
+  rules: 'pr-rules.json',
+};
+
+function toolReportPath(root, key) {
+  return path.join(root, '.quality-gate', 'reports', TOOL_REPORTS[key]);
 }
 
 function safeDecode(text) {
@@ -109,4 +123,13 @@ function readSarifFindings(log) {
   return items;
 }
 
-module.exports = { buildSarif, readSarifFindings, sarifUriToPath, toSarifUri, writeSarif };
+module.exports = {
+  TOOL_REPORTS,
+  buildSarif,
+  readSarifFindings,
+  sarifUriToPath,
+  toSarifUri,
+  toolReportPath,
+  writeJson,
+  writeSarif,
+};

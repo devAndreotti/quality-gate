@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -788,4 +790,27 @@ test('runCli exits 2 when a --sarif file is missing, is not JSON or is not SARIF
     assert.equal(code, 2, file);
     assert.match(err[0], pattern);
   }
+});
+
+test('runCli --report grava o JSON (com tools) relativo à raiz; --report sem valor é erro de uso', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-newcode-report-'));
+  const diff = diffFor('scripts/a.cjs', ['x'], 1);
+  const { spawn } = fakeSpawn((command, args) => {
+    if (args.includes('--name-only')) return ok('scripts/a.cjs\n');
+    if (args.includes('--unified=0')) return ok(diff);
+    const filePath = path.join(root, 'scripts/a.cjs');
+    return { status: 1, stdout: JSON.stringify([{ filePath, messages: [msg(1)] }]), stderr: '' };
+  });
+  const code = runCli(['--report', '.quality-gate/reports/new-code.json'], {
+    spawn,
+    root,
+    stdout: () => {},
+    stderr: () => {},
+  });
+  assert.equal(code, 0);
+  const saved = JSON.parse(fs.readFileSync(path.join(root, '.quality-gate/reports/new-code.json'), 'utf8'));
+  assert.equal(saved.mode, 'advisory');
+  assert.equal(saved.findings.length, 1);
+  assert.deepEqual(saved.tools, [{ tool: 'eslint', files: 1, status: 'ok' }]);
+  assert.throws(() => parseArgs(['--report']), /--report exige um valor/);
 });

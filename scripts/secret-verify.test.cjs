@@ -5,7 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { VERIFIERS, verifyFindings } = require('./lib/secret-verify.cjs');
-const { main, parseArgs, runSecretScan, runSecretScanAsync } = require('./secret-scan.cjs');
+const { SECRET_PATTERNS, main, parseArgs, runSecretScan, runSecretScanAsync } = require('./secret-scan.cjs');
 
 // Tokens montados em tempo de execução (o arquivo não guarda literal que o scanner acusaria).
 const BODY = 'Qz7mK2pW9xR4'.repeat(4);
@@ -261,4 +261,26 @@ test('nenhum workflow, template, hook ou validação local chama o scan com --ve
     assert.doesNotMatch(text, /(?:secret-scan|qg secrets|secretArgs)[^\n]*--verify\b/, file);
     assert.doesNotMatch(text, /['"]--verify['"]/, file);
   }
+});
+
+test('--verify conta ativo/inativo/não verificado no JSON, no texto e no --report; sem --verify, nada', async () => {
+  const dir = repo({ 'a.js': `const t = "${GH}";\n`, 'b.js': `const n = "${NPM}";\n` });
+  const fetch = fakeFetch((url) => reply(url.includes('github') ? 200 : 401));
+  const result = await runSecretScanAsync({ root: dir, verify: true, fetch });
+  assert.deepEqual(result.verification, { ativo: 1, inativo: 1, 'não verificado': 0 });
+  assert.equal(result.rulesCount, SECRET_PATTERNS.length);
+
+  const report = path.join(dir, '.quality-gate', 'reports', 'secrets.json');
+  const lines = [];
+  await main(['--root', dir, '--verify', '--report', report], { log: (l) => lines.push(l), fetch });
+  const out = lines.join('\n');
+  assert.match(out, new RegExp(`FAILED · ${SECRET_PATTERNS.length} regras`));
+  assert.match(out, /❌ --verify: 1 ativo · 1 inativo · 0 não verificado/);
+  const saved = fs.readFileSync(report, 'utf8');
+  assert.ok(!saved.includes(GH) && !saved.includes(NPM));
+  assert.equal(JSON.parse(saved).verification.ativo, 1);
+
+  const plain = runSecretScan({ root: dir });
+  assert.equal(plain.verification, undefined);
+  assert.equal(plain.rulesCount, SECRET_PATTERNS.length);
 });

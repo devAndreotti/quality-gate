@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // new-code-findings.cjs — reporta só achados de lint nas linhas que o PR adicionou.
 //
-// Uso (CI, em PR):  node scripts/new-code-findings.cjs --base origin/main [--sarif <arquivo>]... [--json] [--strict]
+// Uso (CI, em PR):  node scripts/new-code-findings.cjs --base origin/main [--sarif <arquivo>]... [--json] [--report <arquivo>] [--strict]
 //
 // Ferramentas:
 //   eslint  .js .cjs .mjs .jsx .ts .tsx .mts .cts alterados (a config do projeto decide o que é lintado).
@@ -18,7 +18,7 @@ const { spawnSync } = require('node:child_process');
 
 const { resolveEslintBin } = require('./check-syntax.cjs');
 const { parseAddedLines } = require('./lib/diff-coverage.cjs');
-const { readSarifFindings } = require('./lib/sarif.cjs');
+const { readSarifFindings, writeJson } = require('./lib/sarif.cjs');
 
 const DEFAULT_BASE = 'origin/main';
 const ESLINT_FILE_PATTERN = /\.(?:[cm]?[jt]s|[jt]sx)$/;
@@ -35,10 +35,11 @@ function parseArgs(argv) {
   const args = { base: DEFAULT_BASE, json: false, strict: false, sarif: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--base' || arg === '--sarif') {
+    if (arg === '--base' || arg === '--sarif' || arg === '--report') {
       const value = argv[++i];
       if (!value || value.startsWith('--')) throw new UsageError(`${arg} exige um valor`);
       if (arg === '--base') args.base = value;
+      else if (arg === '--report') args.report = value;
       else args.sarif.push(value);
     } else if (arg.startsWith('--base=')) {
       args.base = arg.slice('--base='.length);
@@ -379,16 +380,14 @@ function runCli(argv, io = {}) {
       exists,
     });
     const exitCode = block && report.findings.length > 0 ? 1 : 0;
-    stdout(
-      args.json
-        ? JSON.stringify({ ...report, mode, strict: args.strict, exitCode }, null, 2)
-        : formatText(report, { base: args.base, block }),
-    );
+    const payload = { ...report, mode, strict: args.strict, exitCode };
+    if (args.report) writeJson(path.resolve(root, args.report), payload);
+    stdout(args.json ? JSON.stringify(payload, null, 2) : formatText(report, { base: args.base, block }));
     return exitCode;
   } catch (err) {
     if (err instanceof UsageError) {
       stderr(
-        `${err.message}\nUso: node scripts/new-code-findings.cjs [--base <ref>] [--sarif <arquivo>]... [--json] [--strict]`,
+        `${err.message}\nUso: node scripts/new-code-findings.cjs [--base <ref>] [--sarif <arquivo>]... [--json] [--report <arquivo>] [--strict]`,
       );
     } else {
       stderr(`new-code-findings: ERRO — ${err.message}`);

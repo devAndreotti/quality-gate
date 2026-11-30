@@ -2,7 +2,7 @@
 // pr-rules.cjs — regras de PR declarativas (policy.ci.prRules). Ideia do danger-js (MIT), sem
 // código dele e sem executar nada do projeto: só globs, limites, regex e listas.
 //
-// Uso:    node scripts/pr-rules.cjs [--base <ref>] [--json] [--sarif <arquivo>] [--root <dir>]
+// Uso:    node scripts/pr-rules.cjs [--base <ref>] [--json] [--report <arquivo>] [--sarif <arquivo>] [--root <dir>]
 // Regra:  { id, level: "warn" | "fail", message, ...condições }. A regra dispara quando TODAS
 //         as condições valem: changed, notChanged, whenChanged + requireChanged, forbidChanged,
 //         maxFiles, maxLines, titlePattern, bodyRequired, labelsRequired.
@@ -14,7 +14,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { baseBranch } = require('./lib/base-branch.cjs');
-const { buildSarif, writeSarif } = require('./lib/sarif.cjs');
+const { buildSarif, writeJson, writeSarif } = require('./lib/sarif.cjs');
 const { globToRegExp, isExcluded, parseNumstatZ } = require('./pr-size.cjs');
 
 const GLOB_KEYS = ['changed', 'notChanged', 'whenChanged', 'requireChanged', 'forbidChanged'];
@@ -244,13 +244,15 @@ function parseArgs(argv = process.argv.slice(2)) {
     else if (arg === '--root') args.root = argv[++i];
     else if (arg === '--sarif') args.sarif = argv[++i];
     else if (arg === '--json') args.json = true;
+    else if (arg === '--report') args.report = argv[++i];
   }
   return args;
 }
 
-function main() {
-  const args = parseArgs();
+function main(argv = process.argv.slice(2)) {
+  const args = parseArgs(argv);
   const result = runPrRules(args);
+  if (args.report) writeJson(args.report, result);
   console.log(args.json ? JSON.stringify(result, null, 2) : formatReport(result));
   process.exitCode = result.exitCode;
 }
@@ -258,6 +260,7 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
+  main,
   evaluateRules,
   formatReport,
   matches,

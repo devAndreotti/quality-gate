@@ -5,7 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { evaluateDiffCoverage, isGatedSource } = require('./lib/diff-coverage.cjs');
-const { formatReport, parseArgs, runDiffCoverageGate } = require('./diff-coverage-gate.cjs');
+const { formatReport, main, parseArgs, runDiffCoverageGate } = require('./diff-coverage-gate.cjs');
 
 const ENABLED = { enabled: true, minPercentage: 90, blockOnFailure: true };
 
@@ -334,4 +334,44 @@ test('formato de cobertura desconhecido gera erro claro e sai com codigo 2', () 
   );
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stdout, /formato de cobertura desconhecido/);
+});
+
+test('JSON traz os relatórios lidos com o formato e o resultado por linguagem; o texto mostra os dois', () => {
+  const dir = projectWith({
+    'coverage/lcov.info': lcovFor('web/app.js', { 1: 1, 2: 0 }),
+    'coverage/coverage.xml': coberturaFor('.', 'api/mod.py', { 1: 1 }),
+  });
+  const diff = [diffFor('web/app.js', ['a()', 'b()']), diffFor('api/mod.py', ['x = 1'])].join('\n');
+  const r = runDiffCoverageGate({ root: dir, config: ENABLED, diffText: diff });
+  assert.deepEqual(r.coverageReports, [
+    { file: 'coverage/lcov.info', format: 'lcov' },
+    { file: 'coverage/coverage.xml', format: 'cobertura' },
+  ]);
+  assert.deepEqual(r.byLanguage, {
+    js: { totalLines: 2, coveredLines: 1, pct: 50 },
+    python: { totalLines: 1, coveredLines: 1, pct: 100 },
+  });
+  const text = formatReport(r);
+  assert.match(text, /Relatórios: coverage\/lcov\.info \(LCOV\), coverage\/coverage\.xml \(Cobertura\)/);
+  assert.match(text, /Por linguagem: JS\/TS 50% \(1\/2\) · Python 100% \(1\/1\)/);
+});
+
+test('byLanguage ignora arquivo só com linhas em branco e conta arquivo sem registro de cobertura', () => {
+  const diff = [diffFor('src/a.py', ['', '  ']), diffFor('src/b.js', ['x()'])].join('\n');
+  const r = evaluateDiffCoverage({ diffText: diff, coverageMap: new Map() });
+  assert.deepEqual(r.byLanguage, { js: { totalLines: 1, coveredLines: 0, pct: 0 } });
+});
+
+test('main --report grava o mesmo JSON do --json no arquivo pedido', (t) => {
+  const dir = projectWith({
+    '.quality-gate/policy.json': JSON.stringify({ ci: { diffCoverage: { enabled: false } } }),
+  });
+  const out = path.join(dir, '.quality-gate', 'reports', 'diff-coverage.json');
+  const logs = [];
+  t.mock.method(console, 'log', (line) => logs.push(line));
+  main(['--root', dir, '--report', out]);
+  process.exitCode = 0;
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).status, 'skipped');
+  assert.match(logs.join('\n'), /SKIPPED/);
+  assert.equal(parseArgs(['--report', 'x.json']).report, 'x.json');
 });

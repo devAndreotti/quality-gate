@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { evaluateDiffCoverage, mergeCoverageMaps, parseCoverageReport } = require('./lib/diff-coverage.cjs');
+const { writeJson } = require('./lib/sarif.cjs');
 
 const DEFAULT_COVERAGE_FILES = [
   'coverage/lcov.info',
@@ -46,6 +47,7 @@ function parseArgs(argv = process.argv.slice(2)) {
     else if (/^--(?:coverage|lcov)=/.test(arg)) args.coverage.push(arg.slice(arg.indexOf('=') + 1));
     else if (arg === '--root') args.root = argv[++i];
     else if (arg === '--json') args.json = true;
+    else if (arg === '--report') args.report = argv[++i];
   }
   return args;
 }
@@ -85,9 +87,9 @@ function runDiffCoverageGate(options = {}) {
 
   let coverageMap;
   try {
-    coverageMap = mergeCoverageMaps(
-      reports.map((report) => parseCoverageReport(report.text, report.label).map),
-    );
+    const parsed = reports.map((report) => parseCoverageReport(report.text, report.label));
+    parsed.forEach((entry, i) => (reports[i].format = entry.format));
+    coverageMap = mergeCoverageMaps(parsed.map((entry) => entry.map));
   } catch (err) {
     return { status: 'error', code: 2, reason: err.message };
   }
@@ -122,8 +124,20 @@ function runDiffCoverageGate(options = {}) {
     blocking,
     base: options.base,
     coverageFiles: reports.map((report) => report.label),
+    coverageReports: reports.map((report) => ({
+      file: path.isAbsolute(report.label)
+        ? path.relative(root, report.label).replaceAll('\\', '/')
+        : report.label,
+      format: report.format,
+    })),
     ...result,
   };
+}
+
+const LANGUAGES = { js: 'JS/TS', python: 'Python' };
+
+function languageText(lang, stats) {
+  return `${LANGUAGES[lang] || lang} ${stats.pct}% (${stats.coveredLines}/${stats.totalLines})`;
 }
 
 function formatReport(result) {
@@ -132,6 +146,12 @@ function formatReport(result) {
   const lines = [
     `Diff coverage: ${result.status.toUpperCase()} — ${result.pct}% (${result.coveredLines}/${result.totalLines} linhas novas, minimo ${result.minDiffCoverage}%)`,
   ];
+  const formats = { lcov: 'LCOV', cobertura: 'Cobertura' };
+  const used = (result.coverageReports || []).map((r) => `${r.file} (${formats[r.format] || r.format})`);
+  if (used.length) lines.push(`Relatórios: ${used.join(', ')}`);
+  const langs = Object.entries(result.byLanguage || {});
+  if (langs.length)
+    lines.push(`Por linguagem: ${langs.map(([lang, s]) => languageText(lang, s)).join(' · ')}`);
   if (result.untestedFiles.length) {
     lines.push('Arquivos de producao alterados sem nenhum registro de cobertura:');
     for (const file of result.untestedFiles) lines.push(`  - ${file}`);
@@ -146,9 +166,10 @@ function formatReport(result) {
   return lines.join('\n');
 }
 
-function main() {
-  const args = parseArgs();
+function main(argv = process.argv.slice(2)) {
+  const args = parseArgs(argv);
   const result = runDiffCoverageGate(args);
+  if (args.report) writeJson(args.report, result);
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else console.log(formatReport(result));
   const failed = result.status === 'error' || result.status === 'failed';
@@ -158,9 +179,11 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
+  main,
   DEFAULT_CONFIG,
   DEFAULT_COVERAGE_FILES,
   formatReport,
+  languageText,
   parseArgs,
   readConfig,
   runDiffCoverageGate,

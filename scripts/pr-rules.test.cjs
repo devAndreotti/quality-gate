@@ -7,6 +7,7 @@ const test = require('node:test');
 const {
   evaluateRules,
   formatReport,
+  main,
   matches,
   parseArgs,
   readPrInfo,
@@ -275,4 +276,16 @@ test('template e workflow do repo têm o passo de regras de PR só em pull_reque
     assert.match(step, /PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}/);
     assert.match(step, /PR_LABELS: \$\{\{ toJSON\(github\.event\.pull_request\.labels\.\*\.name\) \}\}/);
   }
+});
+
+test('main --report grava o JSON para o painel; sem regras fica SKIPPED e sai 0', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-pr-rules-report-'));
+  const out = path.join(dir, '.quality-gate', 'reports', 'pr-rules.json');
+  const logs = [];
+  t.mock.method(console, 'log', (line) => logs.push(line));
+  main(['--root', dir, '--report', out]);
+  assert.equal(process.exitCode, 0);
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).status, 'skipped');
+  assert.match(logs.join('\n'), /Regras de PR: SKIPPED/);
+  assert.equal(parseArgs(['--report', 'x.json']).report, 'x.json');
 });
