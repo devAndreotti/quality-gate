@@ -206,6 +206,25 @@ const EXCLUDED_PATH_PATTERN =
 // Testes Python (convenções do pytest): test_*.py, *_test.py, conftest.py e tudo sob tests/.
 const PYTHON_TEST_PATTERN = /(?:^|\/)(?:tests\/.*|test_[^/]*|[^/]*_test|conftest)\.py$/;
 
+// Arquivo gerado (bundle, código de protobuf etc.) não tem teste próprio: quem cobre é a fonte.
+// Convenção do Go e do GitHub Linguist: marcador nas primeiras linhas do arquivo.
+const GENERATED_MARKER = /@generated\b|\bDO NOT EDIT\b|\bGERADO\b/;
+
+function isGeneratedFile(absolutePath, fsImpl = require('node:fs')) {
+  try {
+    // Só as primeiras linhas: um "GERADO" no meio do código não marca o arquivo.
+    const head = fsImpl
+      .readFileSync(absolutePath, 'utf8')
+      .slice(0, 1024)
+      .split(/\r?\n/)
+      .slice(0, 5)
+      .join(' ');
+    return GENERATED_MARKER.test(head);
+  } catch {
+    return false;
+  }
+}
+
 function isGatedSource(file) {
   return (
     GATED_SOURCE_PATTERN.test(file) && !EXCLUDED_PATH_PATTERN.test(file) && !PYTHON_TEST_PATTERN.test(file)
@@ -262,9 +281,16 @@ function findCoverageForFile(lcovMap, diffFile) {
 // coverageMap (opcional) vem de parseCoverageReport/mergeCoverageMaps; sem ele, lê lcovText.
 /**
  * @param {{ diffText: string, lcovText?: string, coverageMap?: Map<string, Map<number, number>>,
- *   minDiffCoverage?: number, include?: string[] }} options
+ *   minDiffCoverage?: number, include?: string[], isGenerated?: (file: string) => boolean }} options
  */
-function evaluateDiffCoverage({ diffText, lcovText, coverageMap, minDiffCoverage = 90, include = [] }) {
+function evaluateDiffCoverage({
+  diffText,
+  lcovText,
+  coverageMap,
+  minDiffCoverage = 90,
+  include = [],
+  isGenerated = () => false,
+}) {
   const addedLines = parseAddedLines(diffText);
   const lcovMap = coverageMap || parseLcovCoverageMap(lcovText);
 
@@ -276,7 +302,7 @@ function evaluateDiffCoverage({ diffText, lcovText, coverageMap, minDiffCoverage
   const byLanguage = {};
 
   for (const [file, lines] of addedLines.entries()) {
-    if (!isGatedSource(file)) continue;
+    if (!isGatedSource(file) || isGenerated(file)) continue;
     if (include.length && !include.some((prefix) => file.startsWith(prefix))) continue;
     const lang = file.endsWith('.py') ? 'python' : 'js';
     byLanguage[lang] ||= { totalLines: 0, coveredLines: 0 };
@@ -328,6 +354,7 @@ module.exports = {
   detectCoverageFormat,
   evaluateDiffCoverage,
   isGatedSource,
+  isGeneratedFile,
   mergeCoverageMaps,
   parseAddedLines,
   parseCoberturaCoverageMap,

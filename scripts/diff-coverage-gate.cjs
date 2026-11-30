@@ -14,7 +14,12 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { evaluateDiffCoverage, mergeCoverageMaps, parseCoverageReport } = require('./lib/diff-coverage.cjs');
+const {
+  evaluateDiffCoverage,
+  isGeneratedFile,
+  mergeCoverageMaps,
+  parseCoverageReport,
+} = require('./lib/diff-coverage.cjs');
 const { writeJson } = require('./lib/sarif.cjs');
 
 const DEFAULT_COVERAGE_FILES = [
@@ -116,6 +121,7 @@ function runDiffCoverageGate(options = {}) {
     coverageMap,
     minDiffCoverage: config.minPercentage,
     include: config.include || [],
+    isGenerated: (file) => isGeneratedFile(path.join(root, file)),
   });
   const blocking = config.blockOnFailure !== false;
   const status = result.passed ? 'passed' : blocking ? 'failed' : 'advisory';

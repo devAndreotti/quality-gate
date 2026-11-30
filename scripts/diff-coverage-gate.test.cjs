@@ -375,3 +375,33 @@ test('main --report grava o mesmo JSON do --json no arquivo pedido', (t) => {
   assert.match(logs.join('\n'), /SKIPPED/);
   assert.equal(parseArgs(['--report', 'x.json']).report, 'x.json');
 });
+
+test('arquivo gerado (marcador nas primeiras linhas) fica fora do diff coverage', (t) => {
+  const { isGeneratedFile } = require('./lib/diff-coverage.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-gerado-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bundle = path.join(dir, 'bundle.mjs');
+  const normal = path.join(dir, 'app.js');
+  fs.writeFileSync(bundle, '// GERADO por build.mjs -- NAO EDITE A MAO.\nconst x = 1;\n');
+  fs.writeFileSync(normal, 'const x = 1;\n'.repeat(10) + '// GERADO mais abaixo não conta\n');
+  assert.equal(isGeneratedFile(bundle), true);
+  assert.equal(isGeneratedFile(normal), false);
+  assert.equal(isGeneratedFile(path.join(dir, 'nao-existe.js')), false);
+
+  const diffText = [
+    '+++ b/bundle.mjs',
+    '@@ -0,0 +1,1 @@',
+    '+const x = 1;',
+    '+++ b/app.js',
+    '@@ -0,0 +1,1 @@',
+    '+const y = 2;',
+  ].join('\n');
+  const coverageMap = new Map([['app.js', new Map([[1, 1]])]]);
+  const result = evaluateDiffCoverage({
+    diffText,
+    coverageMap,
+    isGenerated: (file) => file === 'bundle.mjs',
+  });
+  assert.equal(result.totalLines, 1);
+  assert.equal(result.passed, true);
+});
