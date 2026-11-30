@@ -60,6 +60,15 @@ the latest binary's recommended copy:
   `CLAUDE.md`; pass `--target AGENTS.md` for non-Claude agents).
 
 Both are idempotent: re-runs replace the block bracketed by
-`<!-- ai-memory:start -->` / `<!-- ai-memory:end -->` markers
+`<!-- ai-memory:start -->` / `<!-- ai-memory:end -->
+
+## Regras do projeto
+
+### Testes: verificação independente (spec 012)
+
+- O agente que escreve os testes recebe só a spec e os "Cenários de aceite" (Dado/Quando/Então aprovados por humano), nunca a implementação.
+- Os testes vão num commit antes do código; `qg testfirst` confere a ordem nos commits do PR.
+- Quem implementa não edita `*.test.*`. Teste que parece errado volta para quem escreveu os testes, com o motivo.
+- Antes do PR, rode `npm run test:e2e` (projeto descartável, comandos reais, sem dublê).` markers
 without disturbing the rest of the file.
 <!-- ai-memory:end -->

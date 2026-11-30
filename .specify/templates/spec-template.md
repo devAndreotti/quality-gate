@@ -68,6 +68,20 @@
 
 [Add more user stories as needed, each with an assigned priority]
 
+### Cenários de aceite *(mandatory)*
+
+<!--
+  Linguagem simples, sem nomes de função ou arquivo: Dado/Quando/Então.
+  Um humano aprova estes cenários ANTES de qualquer teste ou código.
+  O agente que escreve os testes recebe só esta spec e estes cenários, nunca a implementação;
+  os testes vão num commit antes do código (qg testfirst confere).
+-->
+
+1. **Dado** [situação], **Quando** [ação], **Então** [resultado que o usuário vê]
+2. **Dado** [situação de erro], **Quando** [ação], **Então** [mensagem ou código de saída]
+
+**Aprovado por**: [nome] em [data]
+
 ### Edge Cases
 
 <!--
