@@ -115,11 +115,9 @@ jobs:
         run: node scripts/check-syntax.cjs
         continue-on-error: false
 
-      # Tipos (checkJs gradual, tsconfig.check.json). Advisory por design: não reprova o job
-      # enquanto a dívida de tipos existir. Remover continue-on-error quando zerar.
-      - name: Tipos (advisory, dívida conhecida)
+      # Tipos (checkJs gradual, tsconfig.check.json). Bloqueante desde que a dívida zerou (spec 013).
+      - name: Tipos
         run: npm run -s typecheck
-        continue-on-error: true
 
       - name: Upload ESLint report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -169,6 +167,14 @@ jobs:
       - name: Diff coverage — linhas novas do PR
         if: github.event_name == 'pull_request'
         run: node scripts/diff-coverage-gate.cjs --base "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+      # Prova do vermelho (spec 013): em PR feat/fix, os testes novos rodam contra o código de
+      # produção da base e precisam falhar. Modo em ci.redCheck.mode (off não roda com --ci).
+      - name: Prova do vermelho — teste novo falha no código antigo
+        if: github.event_name == 'pull_request'
+        run: node scripts/red-check.cjs --ci --base "$BASE_SHA"
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
 

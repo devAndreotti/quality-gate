@@ -66,6 +66,16 @@ test('resolve maps every command to its script and default arguments, passing ex
     '--base',
     'main',
   ]);
+  const red = resolve(['red'], ROOT, tmp).run;
+  assert.equal(red.script, path.join(ROOT, 'scripts', 'red-check.cjs'));
+  assert.deepEqual(red.args, ['--report', path.join(tmp, '.quality-gate', 'reports', 'red-check.json')]);
+  assert.deepEqual(resolve(['red', '--base', 'main', '--json'], ROOT, tmp).run.args, [
+    '--report',
+    path.join(tmp, '.quality-gate', 'reports', 'red-check.json'),
+    '--base',
+    'main',
+    '--json',
+  ]);
   assert.deepEqual(resolve(['e2e', '--keep'], ROOT, tmp).run.args, ['--keep']);
   assert.deepEqual(resolve(['coverage', 'update'], ROOT).run.args, ['update']);
   for (const name of Object.keys(COMMANDS)) {

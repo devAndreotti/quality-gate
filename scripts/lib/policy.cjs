@@ -30,6 +30,7 @@ function policyHash(policy) {
 
 const MUTATION_MODES = ['advisory', 'block'];
 const TEST_FIRST_MODES = ['off', 'advisory', 'block'];
+const RED_CHECK_MODES = ['off', 'advisory', 'block'];
 const MUTATION_DEFAULTS = { mode: 'advisory', minScore: 60 };
 
 // Verificação independente (spec 012): ci.mutation e ci.testFirst, ambos opcionais.
@@ -51,6 +52,20 @@ function validateIndependentChecks(ci) {
   }
   if (ci?.testFirst != null && !TEST_FIRST_MODES.includes(ci.testFirst)) {
     errors.push('ci.testFirst precisa ser off, advisory ou block');
+  }
+  // Prova do vermelho (spec 013): ci.redCheck { mode, command }.
+  const red = ci?.redCheck;
+  if (red != null) {
+    if (typeof red !== 'object' || Array.isArray(red)) {
+      errors.push('ci.redCheck precisa ser objeto { mode, command }');
+    } else {
+      const unknown = Object.keys(red).filter((key) => !['mode', 'command'].includes(key));
+      if (unknown.length) errors.push(`ci.redCheck: chave desconhecida ${unknown.join(', ')}`);
+      if (red.mode != null && !RED_CHECK_MODES.includes(red.mode))
+        errors.push('ci.redCheck.mode precisa ser off, advisory ou block');
+      if (red.command != null && (typeof red.command !== 'string' || !red.command.includes('{junit}')))
+        errors.push('ci.redCheck.command precisa ser string com {junit} (e {file})');
+    }
   }
   return errors;
 }
@@ -225,6 +240,7 @@ module.exports = {
   MUTATION_DEFAULTS,
   MUTATION_MODES,
   POLICY_PATH,
+  RED_CHECK_MODES,
   TEST_FIRST_MODES,
   SCHEMA_PATH,
   STATE_PATH,

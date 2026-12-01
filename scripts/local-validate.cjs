@@ -73,6 +73,15 @@ function testFirstMode(projectRoot) {
   }
 }
 
+// ci.redCheck.mode (spec 013). Policy ilegível: o passo roda e o red-check acusa o erro (exit 2).
+function redCheckMode(projectRoot) {
+  try {
+    return readProjectPolicy(projectRoot)?.ci?.redCheck?.mode ?? 'off';
+  } catch {
+    return 'advisory';
+  }
+}
+
 function packageScripts(root) {
   try {
     return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts || {};
@@ -303,6 +312,21 @@ function buildValidationPlan(options = {}) {
           file: process.execPath,
           args: [path.join(scriptsRoot, 'test-first.cjs'), ...firstArgs],
           requiresFile: path.join(scriptsRoot, 'test-first.cjs'),
+        }),
+      );
+    }
+    // ci.redCheck (spec 013): off (padrão) fica fora; advisory e block rodam com --report.
+    if (redCheckMode(projectRoot) !== 'off') {
+      const redArgs = [
+        '--report',
+        displayPath(path.relative(projectRoot, toolReportPath(projectRoot, 'red'))),
+      ];
+      commands.push(
+        command('red-check', projectRoot, `node scripts/red-check.cjs ${redArgs.join(' ')}`, {
+          artifact: path.join(reportsRoot, 'red-check.log'),
+          file: process.execPath,
+          args: [path.join(scriptsRoot, 'red-check.cjs'), ...redArgs],
+          requiresFile: path.join(scriptsRoot, 'red-check.cjs'),
         }),
       );
     }

@@ -229,6 +229,28 @@ test('policy lib validates policies, catches schema errors and handles state', (
   assert.deepEqual(withCi({ mutation: { minScore: '60' } }), [
     'ci.mutation.minScore precisa ser número entre 0 e 100',
   ]);
+  // ci.redCheck (spec 013): { mode, command? }, command com {junit}.
+  assert.deepEqual(withCi({ redCheck: { mode: 'block' } }), []);
+  assert.deepEqual(
+    withCi({
+      redCheck: { mode: 'advisory', command: 'npx vitest run {file} --reporter=junit --outputFile={junit}' },
+    }),
+    [],
+  );
+  for (const redCheck of [
+    { mode: 'talvez' },
+    { mode: 'block', extra: 1 },
+    'block',
+    [],
+    { mode: 'advisory', command: 'npx vitest run {file}' },
+  ]) {
+    const errs = withCi({ redCheck });
+    assert.ok(errs.length > 0, JSON.stringify(redCheck));
+    assert.ok(
+      errs.every((e) => e.startsWith('ci.redCheck')),
+      errs.join(' | '),
+    );
+  }
   const badRules = validatePolicy({
     ...validPolicy,
     ci: { ...validPolicy.ci, prRules: [{ id: 'x', level: 'block', message: 'm', titlePattern: '(' }] },
@@ -260,10 +282,40 @@ test('policy lib validates policies, catches schema errors and handles state', (
 test('stryker pilot config fica restrito aos dois arquivos e nunca quebra o build', async () => {
   const { pathToFileURL } = require('node:url');
   const configPath = path.join(__dirname, '..', 'stryker.pilot.config.mjs');
-  const { default: config } = await import(pathToFileURL(configPath).href);
+  // Sem o modo PR: no job mutation este teste roda com QG_MUTATION_BASE/GROUP do próprio job.
+  // A query única força avaliar a config de novo, já com o env limpo (cache de ESM).
+  const saved = { base: process.env.QG_MUTATION_BASE, group: process.env.QG_MUTATION_GROUP };
+  delete process.env.QG_MUTATION_BASE;
+  delete process.env.QG_MUTATION_GROUP;
+  let config;
+  try {
+    ({ default: config } = await import(`${pathToFileURL(configPath).href}?pilot=${Date.now()}`));
+  } finally {
+    if (saved.base !== undefined) process.env.QG_MUTATION_BASE = saved.base;
+    if (saved.group !== undefined) process.env.QG_MUTATION_GROUP = saved.group;
+  }
 
   assert.deepEqual(config.mutate, ['scripts/lib/diff-coverage.cjs', 'scripts/lib/console-ui.cjs']);
   assert.equal(config.thresholds.break, null);
   assert.equal(config.testRunner, 'command');
   assert.equal(config.coverageAnalysis, 'off');
+});
+
+test('policy deste repo liga redCheck e mutação em block e bate com o schema (FR-004)', () => {
+  const root = path.join(__dirname, '..');
+  const policy = JSON.parse(fs.readFileSync(path.join(root, '.quality-gate', 'policy.json'), 'utf8'));
+  const schema = JSON.parse(fs.readFileSync(path.join(root, '.quality-gate', 'policy.schema.json'), 'utf8'));
+  assert.equal(policy.ci.redCheck.mode, 'block');
+  assert.equal(policy.ci.mutation.mode, 'block');
+  assert.deepEqual(validatePolicy(policy), []);
+  const ciSchema = schema.properties.ci;
+  for (const key of Object.keys(policy.ci)) assert.ok(ciSchema.properties[key], `ci.${key} no schema`);
+  const red = ciSchema.properties.redCheck;
+  assert.equal(red.type, 'object');
+  assert.equal(red.additionalProperties, false);
+  assert.deepEqual(red.properties.mode.enum, ['off', 'advisory', 'block']);
+  assert.equal(red.properties.mode.default, 'off');
+  assert.equal(red.properties.command.type, 'string');
+  for (const key of Object.keys(policy.ci.redCheck))
+    assert.ok(red.properties[key], `ci.redCheck.${key} no schema`);
 });

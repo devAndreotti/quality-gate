@@ -69,6 +69,7 @@ const TOOL_REPORTS = {
   secrets: 'secrets.json',
   rules: 'pr-rules.json',
   testfirst: 'test-first.json',
+  red: 'red-check.json',
 };
 
 function toolReportPath(root, key) {

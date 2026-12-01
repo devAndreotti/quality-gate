@@ -87,6 +87,50 @@ function formatText(result) {
   return lines.join('\n');
 }
 
+// Ratchet (spec 013, US3): score de todos os mutantes de cada arquivo, como o Stryker, em 2 casas.
+function fileScores(report) {
+  const byFile = {};
+  for (const m of collectMutants(report)) (byFile[m.file] ||= []).push(m);
+  const out = {};
+  for (const [file, mutants] of Object.entries(byFile)) {
+    const s = score(mutants);
+    if (s.valid) out[file] = Math.round((s.detected / s.valid) * 10000) / 100;
+  }
+  return out;
+}
+
+function compareBaseline(scores, baseline, tolerance = 0.5) {
+  const regressions = [];
+  const improved = [];
+  for (const [file, value] of Object.entries(scores)) {
+    const entry = baseline[file];
+    if (!entry) continue;
+    const row = { file, score: value, baseline: entry.score };
+    if (value < entry.score - tolerance) regressions.push(row);
+    else if (value > entry.score) improved.push(row);
+  }
+  return { regressions, improved };
+}
+
+function updateBaseline(baseline, scores) {
+  return Object.fromEntries(
+    Object.entries(baseline).map(([file, entry]) => [
+      file,
+      file in scores ? { ...entry, score: scores[file] } : entry,
+    ]),
+  );
+}
+
+function formatBaseline(check, mode) {
+  const lines = [];
+  for (const r of check.regressions)
+    lines.push(`  ▼ ${r.file}: ${r.score}% abaixo do baseline ${r.baseline}% (${mode})`);
+  for (const r of check.improved)
+    lines.push(`  ▲ ${r.file}: ${r.score}% acima do baseline ${r.baseline}% — rode --update-baseline`);
+  const head = check.regressions.length ? 'REGREDIU' : 'OK';
+  return [`Ratchet de mutação: ${head}`, ...lines].join('\n');
+}
+
 // policy.ci.mutation com os padrões; valor inválido vira exceção (exit 2).
 function readMutationPolicy(root, readFile) {
   const config = { ...MUTATION_DEFAULTS, ...readProjectPolicy(root, readFile)?.ci?.mutation };
@@ -103,6 +147,8 @@ function parseArgs(argv) {
     mode: null,
     json: false,
     root: process.cwd(),
+    baseline: null,
+    updateBaseline: false,
   };
   const keys = {
     '--report': 'report',
@@ -110,6 +156,7 @@ function parseArgs(argv) {
     '--min-score': 'minScore',
     '--mode': 'mode',
     '--root': 'root',
+    '--baseline': 'baseline',
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -117,11 +164,16 @@ function parseArgs(argv) {
       args.json = true;
       continue;
     }
+    if (arg === '--update-baseline') {
+      args.updateBaseline = true;
+      continue;
+    }
     if (!keys[arg]) throw new Error(`argumento desconhecido: ${arg}`);
     const value = argv[++i];
     if (!value || value.startsWith('--')) throw new Error(`${arg} exige um valor`);
     args[keys[arg]] = value;
   }
+  if (args.updateBaseline && !args.baseline) throw new Error('--update-baseline exige --baseline');
   if (args.mode && !MUTATION_MODES.includes(args.mode))
     throw new Error('--mode precisa ser advisory ou block');
   if (args.minScore != null) {
@@ -156,6 +208,33 @@ function runCli(argv, io = {}) {
     } catch (err) {
       throw new Error(`relatório do Stryker ilegível (${args.report}): ${err.message}`, { cause: err });
     }
+    const mode = args.mode || policy.mode;
+    if (args.baseline) {
+      const baselinePath = path.resolve(root, args.baseline);
+      const baseline = JSON.parse(readFile(baselinePath, 'utf8'));
+      const scores = fileScores(report);
+      if (args.updateBaseline) {
+        fs.writeFileSync(baselinePath, `${JSON.stringify(updateBaseline(baseline, scores), null, 2)}\n`);
+        stdout(`Ratchet de mutação: baseline atualizado em ${args.baseline}`);
+        return 0;
+      }
+      const check = compareBaseline(scores, baseline);
+      stdout(formatBaseline(check, mode));
+      const ratchetExit = check.regressions.length && mode === 'block' ? 1 : 0;
+      // Sem --base (push na main), só o ratchet decide: o mínimo vale para o código novo.
+      if (!args.base) return ratchetExit;
+      const code = runNewCode(args, root, report, mode, policy, exec, stdout);
+      return Math.max(code, ratchetExit);
+    }
+    return runNewCode(args, root, report, mode, policy, exec, stdout);
+  } catch (err) {
+    stderr(`mutation-gate: ERRO — ${err.message}`);
+    return 2;
+  }
+}
+
+function runNewCode(args, root, report, mode, policy, exec, stdout) {
+  {
     let added = null;
     if (args.base) {
       const diff = exec('git', ['diff', '--unified=0', '--no-color', `${args.base}...HEAD`], {
@@ -168,15 +247,12 @@ function runCli(argv, io = {}) {
     }
     const result = evaluate({
       mutants: collectMutants(report, added),
-      mode: args.mode || policy.mode,
+      mode,
       minScore: args.minScore ?? policy.minScore,
       base: args.base,
     });
     stdout(args.json ? JSON.stringify(result, null, 2) : formatText(result));
     return result.exitCode;
-  } catch (err) {
-    stderr(`mutation-gate: ERRO — ${err.message}`);
-    return 2;
   }
 }
 
@@ -184,7 +260,10 @@ if (require.main === module) process.exitCode = runCli(process.argv.slice(2));
 
 module.exports = {
   collectMutants,
+  compareBaseline,
   evaluate,
+  fileScores,
+  updateBaseline,
   formatText,
   parseArgs,
   readMutationPolicy,

@@ -402,3 +402,23 @@ test('perfil pr roda test-first só com ci.testFirst advisory ou block (off é o
   fs.writeFileSync(policyPath, '{ quebrado');
   assert.ok(firstStep(), 'policy ilegível: roda e o test-first acusa o erro');
 });
+
+test('perfil pr roda red-check só com ci.redCheck.mode advisory ou block (off é o padrão)', () => {
+  const project = tempProject();
+  const commandLine = 'node scripts/red-check.cjs --report .quality-gate/reports/red-check.json';
+  const redStep = () =>
+    buildValidationPlan({ projectRoot: project, now: '2026-12-01T00:00:00.000Z', pid: 1 }).commands.find(
+      (command) => command.commandLine === commandLine,
+    );
+  assert.equal(redStep(), undefined, 'sem a chave');
+  const policyPath = path.join(project, '.quality-gate', 'policy.json');
+  writeJson(policyPath, { ci: { redCheck: { mode: 'off' } } });
+  assert.equal(redStep(), undefined, 'off');
+  for (const mode of ['advisory', 'block']) {
+    writeJson(policyPath, { ci: { redCheck: { mode } } });
+    const step = redStep();
+    assert.ok(step, mode);
+    assert.deepEqual(step.args.slice(1), ['--report', '.quality-gate/reports/red-check.json']);
+    assert.match(step.requiresFile, /red-check\.cjs$/);
+  }
+});
