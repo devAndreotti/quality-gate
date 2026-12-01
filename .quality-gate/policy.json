@@ -45,10 +45,13 @@
     },
     "newCodeFindings": "advisory",
     "mutation": {
-      "mode": "advisory",
+      "mode": "block",
       "minScore": 60
     },
-    "testFirst": "off"
+    "testFirst": "off",
+    "redCheck": {
+      "mode": "block"
+    }
   },
   "bootstrap": {
     "license": {

@@ -334,6 +334,26 @@
           ],
           "default": "off",
           "description": "Teste antes do código (scripts/test-first.cjs, qg testfirst): off fica fora do qg pr; advisory avisa quando o teste chegou num commit depois do código; block sai com 1."
+        },
+        "redCheck": {
+          "type": "object",
+          "description": "Prova do vermelho (scripts/red-check.cjs, qg red): em PR com commit feat/fix, os testes novos rodam contra o código de produção da base e precisam falhar. off: o passo do CI não roda; advisory: avisa; block: sai com 1 se algum teste novo passar no código antigo.",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "off",
+                "advisory",
+                "block"
+              ],
+              "default": "off"
+            },
+            "command": {
+              "type": "string",
+              "description": "Runner próprio (jest, vitest...), com {file} (o teste) e {junit} (o relatório JUnit a gravar). Sem ele: node --test para JS e uv run pytest para Python."
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

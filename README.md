@@ -219,6 +219,7 @@ npm run qg -- help     # lista os comandos
 | | `qg commits` | Mensagens no padrão Conventional Commits |
 | | `qg rules` | Regras de PR do repo (`ci.prRules`): arquivos, tamanho, título, corpo e labels |
 | | `qg testfirst [--base main] [--json]` | O teste chegou antes do código nos commits do PR? Antes, junto, depois ou sem teste, por arquivo (`ci.testFirst`) |
+| | `qg red [--base main] [--json]` | O teste novo falha no código antigo? Teste que passa sem a mudança não a verifica (`ci.redCheck`) |
 | Painéis | `qg dashboard` | Painel ao vivo no terminal: ratchet, CI da branch base, PR e o último `qg diff`, `newcode`, `secrets` e `rules` (`r` atualiza, `h` abre o HTML, `q` sai) |
 | | `qg html` | Gera `.quality-gate/reports/dashboard.html` e abre no navegador |
 | | `qg snapshot [--pr N]` | Grava o estado do PR da branch em `.quality-gate/reports/pr-snapshot.json` |
@@ -328,6 +329,7 @@ O mesmo autor escrevendo código e teste faz o teste virar espelho do código: o
 - **Ponta a ponta sem dublê** (`npm run test:e2e`, `qg e2e`): cria um projeto em `os.tmpdir()` (`git init -b main`, testes com `node --test` em LCOV, um `.py`), roda `qg init --yes` deste checkout e, numa branch com JS sem teste, um `.ts`, um token falso gerado na hora e `ci.prRules`, os comandos reais: `doctor`, `coverage update`, `diff`, `newcode` (sem ESLint pula e sai 0), `secrets` (sai 1, caminho relativo), `rules` (acha `main` sozinho), `testfirst`, o HTML e o painel com `QG_TUI_ONCE=1`. Env sem `GIT_*`, checklist OK/FAIL, exit 1 se algum falhar, `--keep` mantém a pasta. No CI, `e2e.yml` roda em Ubuntu e Windows com Node 22 e 26 (ainda fora dos checks obrigatórios).
 - **Mutação no código novo** (`ci.mutation`): o job de mutação do Quality Extras gerado roda o Stryker com relatório JSON e o `mutation-gate.cjs`, que conta só os mutantes das linhas adicionadas. `advisory` (padrão) não reprova; `block` reprova abaixo de `minScore`. Mudou a chave? Rode `qg init` de novo para regenerar o workflow.
 - **Teste antes do código** (`ci.testFirst`, `qg testfirst`): para cada arquivo de produção do PR, procura o teste de mesmo nome nos commits e diz se ele chegou antes, junto, depois do código ou não veio. Só "depois" é violação. `off` (padrão) fica fora do `qg pr`; `advisory` avisa; `block` sai com `1`. O painel ganha o cartão "Teste antes".
+- **Prova do vermelho** (`ci.redCheck`, `qg red`): cobertura diz se a linha rodou, não se o teste confere o resultado. Em PR `feat`/`fix`, o código de produção volta para a base num worktree temporário e os testes alterados rodam na versão do PR: todo teste novo precisa falhar. Teste novo verde no código antigo não verifica a mudança. `off` (padrão) não roda no CI; `advisory` avisa; `block` sai com `1`. Runner próprio (jest, vitest) em `ci.redCheck.command` com `{file}` e `{junit}`.
 
 Regra para agentes (no `AGENTS.md`, na skill `babysit-pr` e no template de spec): quem escreve os testes recebe só a spec e os **Cenários de aceite** (Dado/Quando/Então aprovados por humano), nunca a implementação; os testes vão num commit antes do código; quem implementa não edita `*.test.*`.
 

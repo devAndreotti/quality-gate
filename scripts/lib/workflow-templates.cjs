@@ -482,6 +482,13 @@ function nodeWorkflow(projectDir, options = {}) {
     '          PR_TITLE: ${{ github.event.pull_request.title }}',
     '          PR_BODY: ${{ github.event.pull_request.body }}',
     '          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}',
+    // ci.redCheck (spec 013): com --ci e modo off, o script sai SKIPPED sem rodar teste.
+    '      - name: Prova do vermelho',
+    "        if: github.event_name == 'pull_request'",
+    '        working-directory: .',
+    '        run: node scripts/red-check.cjs --ci --base "$BASE_SHA"',
+    '        env:',
+    '          BASE_SHA: ${{ github.event.pull_request.base.sha }}',
     '      - name: Upload coverage',
     `        uses: ${ACTIONS.uploadArtifact}`,
     '        if: always()',

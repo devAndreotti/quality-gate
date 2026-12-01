@@ -172,6 +172,14 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
+      # Prova do vermelho (spec 013): em PR feat/fix, os testes novos rodam contra o código de
+      # produção da base e precisam falhar. Modo em ci.redCheck.mode (off não roda com --ci).
+      - name: Prova do vermelho — teste novo falha no código antigo
+        if: github.event_name == 'pull_request'
+        run: node scripts/red-check.cjs --ci --base "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
       # Ratchet: compara métricas com baseline.json commitado.
       # Falha se linhas, statements, functions ou branches regrediram.
       - name: Ratchet — quality gate

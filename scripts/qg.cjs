@@ -94,6 +94,13 @@ const GROUPS = [
         title: 'Teste antes',
         desc: 'o teste chegou antes do código nos commits do PR? (ci.testFirst)',
       },
+      {
+        key: 'y',
+        name: 'red',
+        icon: 0xf0668,
+        title: 'Prova do vermelho',
+        desc: 'o teste novo falha no código antigo? (ci.redCheck)',
+      },
     ],
   },
   {
@@ -244,6 +251,7 @@ const COMMANDS = {
   // Base padrão: --base, BASE_SHA ou origin/<policy.install.branches[0]> (resolvida no script).
   rules: { script: 'pr-rules.cjs', args: (cwd, extras) => withReport('rules', cwd, extras, []) },
   testfirst: { script: 'test-first.cjs', args: (cwd, extras) => withReport('testfirst', cwd, extras, []) },
+  red: { script: 'red-check.cjs', args: (cwd, extras) => withReport('red', cwd, extras, []) },
   e2e: { script: 'e2e-smoke.cjs', args: [] },
   fleet: {
     script: 'fleet-github.cjs',
@@ -313,6 +321,7 @@ const NEEDS_PROJECT = new Set([
   'newdup',
   'rules',
   'testfirst',
+  'red',
   'doctor',
   'status',
   'fix',
@@ -479,6 +488,11 @@ const DETAILS = {
     'Verificação independente (spec 012): lê os commits do PR (base..HEAD, sem merges) e, para cada arquivo de produção alterado, procura o teste de mesmo nome (x.test.cjs, lib-x.test.cjs, test_x.py). Veredito: antes, junto, depois (o teste só chegou num commit posterior ao código) ou sem teste. Só "depois" é violação. Modo em ci.testFirst: off (padrão; fora do qg pr), advisory ou block (sai 1 com teste depois do código).',
     'lê o git log contra a base (--base, BASE_SHA ou origin/<base>, com a branch local quando não há remoto); grava .quality-gate/reports/test-first.json para o painel',
     ['qg testfirst', 'qg testfirst --base main --json'],
+  ],
+  red: [
+    'Prova do vermelho (spec 013): num worktree temporário, o código de produção alterado pelo PR volta para a base e os testes alterados rodam na versão do PR (node --test ou pytest com JUnit; outro runner via ci.redCheck.command). Teste novo que passa no código antigo não verifica a mudança. Só cobra PR com commit feat/fix. Modo em ci.redCheck.mode: off (o passo do CI não roda; à mão roda como advisory), advisory ou block (sai 1 com teste verde no código antigo).',
+    'cria e remove um git worktree temporário; não muda o checkout; grava .quality-gate/reports/red-check.json para o painel',
+    ['qg red', 'qg red --base main --json'],
   ],
   e2e: [
     'Teste de ponta a ponta sem dublê: cria um projeto descartável no diretório temporário, roda qg init --yes deste checkout e os comandos reais (doctor, coverage update, diff, newcode, secrets, rules, testfirst, HTML e painel), conferindo exit code e saída. Imprime um checklist OK/FAIL. Lento: fica fora da suíte padrão (npm run test:e2e; no CI, o workflow e2e.yml).',

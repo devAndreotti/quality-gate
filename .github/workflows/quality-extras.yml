@@ -108,15 +108,16 @@ jobs:
           exit "$status"
 
   # ───────────────────────────────────────────────────────────────────────────
-  # Mutação incremental (Stryker, advisory): no PR, só os arquivos do piloto (mutate da
-  # stryker.pilot.config.mjs) alterados; no push na main, o piloto inteiro, renovando o cache que os
+  # Mutação no código novo (Stryker, spec 013): no PR, só as faixas de linhas adicionadas dos
+  # scripts de produção, rodando só os testes que exercitam esses arquivos
+  # (scripts/lib/mutation-scope.cjs); o mutation-gate.cjs decide pelo modo de policy.ci.mutation
+  # (block reprova abaixo de minScore). No push na main, o piloto inteiro, renovando o cache que os
   # PRs restauram. O estado incremental (incrementalFile) fica em .quality-gate/reports/ (ignorado).
   # ───────────────────────────────────────────────────────────────────────────
   mutation:
-    name: Mutação incremental (advisory)
+    name: Mutação no código novo
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -127,22 +128,23 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Arquivos do piloto alterados
+      - name: Escopo da mutação (linhas novas)
         id: changed
         run: |
-          pilot=$(node --input-type=module -e "const c = (await import('./stryker.pilot.config.mjs')).default; console.log(c.mutate.join(' '))")
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             { echo "run=true"; echo "mutate="; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # shellcheck disable=SC2086 # pilot é uma lista de caminhos sem espaço
-          mutate=$(git diff --name-only --diff-filter=ACMR origin/main...HEAD -- $pilot | paste -sd, -)
-          echo "mutate=$mutate" >> "$GITHUB_OUTPUT"
-          if [ -n "$mutate" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Nenhum arquivo do piloto de mutação alterado: Stryker não roda." | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+          node -e '
+            const fs = require("node:fs");
+            const s = require("./scripts/lib/mutation-scope.cjs").mutationScope({ root: ".", base: "origin/main" });
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `mutate=${s.mutate.join(",")}\nrun=${s.mutate.length > 0}\n`);
+            const notes = [];
+            if (!s.mutate.length) notes.push("Nenhuma linha nova com teste correspondente: Stryker não roda.");
+            if (s.untested.length) notes.push(`Sem teste correspondente (fora da mutação): ${s.untested.join(", ")}`);
+            if (s.mutate.length) notes.push(`Mutação em ${s.mutate.join(", ")} com ${s.tests.join(" ")}`);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, notes.join("\n") + "\n");
+          '
 
       - name: Instalação determinística
         if: steps.changed.outputs.run == 'true'
@@ -158,16 +160,22 @@ jobs:
             stryker-incremental-${{ github.ref }}-
             stryker-incremental-refs/heads/main-
 
-      - name: Stryker incremental (advisory)
+      - name: Stryker incremental
         if: steps.changed.outputs.run == 'true'
         env:
           MUTATE: ${{ steps.changed.outputs.mutate }}
+          QG_MUTATION_BASE: ${{ github.event_name == 'pull_request' && 'origin/main' || '' }}
         run: |
           if [ -n "$MUTATE" ]; then
             npx --no-install stryker run stryker.pilot.config.mjs --mutate "$MUTATE"
           else
             npx --no-install stryker run stryker.pilot.config.mjs
           fi
+
+      # Modo em policy.ci.mutation: advisory sai 0 e só lista; block sai 1 abaixo de minScore.
+      - name: Mutação no código novo (policy ci.mutation)
+        if: github.event_name == 'pull_request' && steps.changed.outputs.run == 'true'
+        run: node scripts/mutation-gate.cjs --report reports/mutation/mutation.json --base origin/main | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ───────────────────────────────────────────────────────────────────────────
   # Dashboard como artefato: HTML estático gerado por scripts/dashboard-publish.cjs.

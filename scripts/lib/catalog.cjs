@@ -41,6 +41,7 @@ const CORE = [
   'qg-status.cjs',
   'qg.cjs',
   'quality-gate.js',
+  'red-check.cjs',
   'secret-scan.cjs',
   'setup.js',
   'test-coverage-ci.cjs',
