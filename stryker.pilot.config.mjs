@@ -6,24 +6,18 @@
 // adicionadas dos scripts de produção (scripts/lib/mutation-scope.cjs, spec 013). Com
 // QG_MUTATION_GROUP=<i>, só o arquivo do grupo i e só os testes dele: juntar os testes de todos
 // os arquivos num comando só custava horas por PR. Quem decide é o scripts/mutation-gate.cjs,
-// pelo modo de policy.ci.mutation. Sem as variáveis (push na main, uso local): o piloto.
+// pelo modo de policy.ci.mutation. Sem QG_MUTATION_BASE (push na main, uso local): os arquivos
+// do scripts/mutation-baseline.json inteiros, com os testes fixados lá (ratchet, US3).
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-const PILOT = {
-  mutate: ['scripts/lib/diff-coverage.cjs', 'scripts/lib/console-ui.cjs'],
-  tests: ['scripts/lib-diff-coverage.test.cjs', 'scripts/lib-utilities.test.cjs'],
-};
-
-const base = process.env.QG_MUTATION_BASE;
+const base = process.env.QG_MUTATION_BASE || null;
 const group = process.env.QG_MUTATION_GROUP;
-const full = base
-  ? require('./scripts/lib/mutation-scope.cjs').mutationScope({ root: process.cwd(), base })
-  : PILOT;
-const scope = base && group ? full.groups[Number(group)] : full;
-if (!scope) throw new Error(`QG_MUTATION_GROUP=${group} fora dos ${full.groups?.length ?? 0} grupos`);
-const report = base && group ? `reports/mutation/group-${group}.json` : 'reports/mutation/mutation.json';
+const full = require('./scripts/lib/mutation-scope.cjs').mutationScope({ root: process.cwd(), base });
+const scope = group ? full.groups[Number(group)] : full;
+if (!scope) throw new Error(`QG_MUTATION_GROUP=${group} fora dos ${full.groups.length} grupos`);
+const report = group ? `reports/mutation/group-${group}.json` : 'reports/mutation/mutation.json';
 
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {

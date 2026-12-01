@@ -1,0 +1,10 @@
+{
+  "scripts/lib/diff-coverage.cjs": {
+    "score": 86.03,
+    "tests": ["scripts/lib-diff-coverage.test.cjs"]
+  },
+  "scripts/lib/console-ui.cjs": {
+    "score": 42.74,
+    "tests": ["scripts/lib-utilities.test.cjs"]
+  }
+}

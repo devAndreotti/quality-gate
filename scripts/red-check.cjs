@@ -4,7 +4,7 @@
 // Cobertura diz se a linha rodou; não diz se o teste confere o resultado. Aqui, num worktree
 // temporário, o código de produção alterado pelo PR volta para o merge-base e os testes alterados
 // rodam na versão do PR. Teste novo que passa no código antigo não verifica a mudança.
-// Só cobra PR com commit feat/fix: refactor, test, docs etc. não mudam comportamento.
+// O tipo do commit não decide (o autor escolhe o tipo): guarda de regressão leva [regressão] no nome.
 //
 // Uso: node scripts/red-check.cjs [--base <ref>] [--root <dir>] [--json] [--report <arquivo>] [--ci]
 // Modo em policy.ci.redCheck.mode: off (padrão; com --ci não roda, à mão roda como advisory),
@@ -28,10 +28,8 @@ const USAGE =
   'Uso: node scripts/red-check.cjs [--base <ref>] [--root <dir>] [--json] [--report <arquivo>] [--ci]';
 // Só arquivos que o runner executa (helpers e fixtures em test/ ficam de fora).
 const RUNNABLE_TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/;
-const BEHAVIOR_COMMIT = /^(?:feat|fix)(?:\([^)]*\))?!?:/;
 const OTHER_RUNNERS = ['jest', 'vitest', 'mocha'];
 
-const isBehaviorCommit = (subject) => BEHAVIOR_COMMIT.test(String(subject || '').trim());
 const isRunnableTest = (file) => RUNNABLE_TEST.test(file);
 
 function decodeXml(text) {
@@ -336,30 +334,33 @@ function run(args, env) {
       },
     );
   }
-  const subjects = git(root, ['log', '--no-merges', '--format=%s', `${mergeBase}..HEAD`]).split(/\r?\n/);
-  if (!subjects.some(isBehaviorCommit))
-    return skip('nenhum commit feat ou fix: o PR não declara mudança de comportamento');
-
   const changes = parseNameStatus(git(root, ['diff', '--name-status', '--no-renames', mergeBase, 'HEAD']));
-  const tests = changes.filter((c) => ['A', 'M'].includes(c.status) && isRunnableTest(c.file));
-  // Tudo que não é teste volta para a base: código, mas também config, workflow e dados que o
-  // teste lê (senão o teste confere a versão do PR e passa à toa).
-  const prod = changes.filter((c) => !isTestFile(c.file));
-  if (!tests.length) return skip('nenhum arquivo de teste novo ou alterado');
-  if (!prod.length) return skip('nenhum arquivo além de testes alterado');
-  const runner = !policy.command && tests.some((t) => !t.file.endsWith('.py')) && otherRunner(root);
-  if (runner) return skip(`projeto usa ${runner}: defina ci.redCheck.command com {file} e {junit}`);
+  const plan = planRun({ changes, command: policy.command, runner: otherRunner(root) });
+  if (plan.skip) return skip(plan.skip);
 
   const files = checkFiles({
     root,
     mergeBase,
-    prod,
-    tests,
+    prod: plan.prod,
+    tests: plan.tests,
     command: policy.command,
     env: childEnv(env),
     git,
   });
   return evaluate({ files, mode, base });
+}
+
+// Decisão do que roda, sem git nem processo. Tudo que não é teste volta para a base: código, mas
+// também config, workflow e dados que o teste lê (senão o teste confere a versão do PR e passa à toa).
+function planRun({ changes, command, runner }) {
+  const tests = changes.filter((c) => ['A', 'M'].includes(c.status) && isRunnableTest(c.file));
+  const prod = changes.filter((c) => !isTestFile(c.file));
+  const result = { tests, prod };
+  if (!tests.length) return { ...result, skip: 'nenhum arquivo de teste novo ou alterado' };
+  if (!prod.length) return { ...result, skip: 'nenhum arquivo além de testes alterado' };
+  if (runner && !command && tests.some((t) => !t.file.endsWith('.py')))
+    return { ...result, skip: `projeto usa ${runner}: defina ci.redCheck.command com {file} e {junit}` };
+  return result;
 }
 
 function runCli(argv, io = {}) {
@@ -387,14 +388,23 @@ function runCli(argv, io = {}) {
 if (require.main === module) process.exitCode = runCli(process.argv.slice(2));
 
 module.exports = {
+  checkFiles,
+  childEnv,
   classifyFile,
   evaluate,
   formatText,
-  isBehaviorCommit,
   isLoadError,
   isRunnableTest,
+  linkDependencies,
+  makeGit,
+  otherRunner,
   parseArgs,
   parseJunit,
   parseNameStatus,
+  planRun,
+  pythonRoot,
+  readRedCheckPolicy,
   runCli,
+  runnerFor,
+  runTests,
 };
