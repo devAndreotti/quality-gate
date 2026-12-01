@@ -282,7 +282,18 @@ test('policy lib validates policies, catches schema errors and handles state', (
 test('stryker pilot config fica restrito aos dois arquivos e nunca quebra o build', async () => {
   const { pathToFileURL } = require('node:url');
   const configPath = path.join(__dirname, '..', 'stryker.pilot.config.mjs');
-  const { default: config } = await import(pathToFileURL(configPath).href);
+  // Sem o modo PR: no job mutation este teste roda com QG_MUTATION_BASE/GROUP do próprio job.
+  // A query única força avaliar a config de novo, já com o env limpo (cache de ESM).
+  const saved = { base: process.env.QG_MUTATION_BASE, group: process.env.QG_MUTATION_GROUP };
+  delete process.env.QG_MUTATION_BASE;
+  delete process.env.QG_MUTATION_GROUP;
+  let config;
+  try {
+    ({ default: config } = await import(`${pathToFileURL(configPath).href}?pilot=${Date.now()}`));
+  } finally {
+    if (saved.base !== undefined) process.env.QG_MUTATION_BASE = saved.base;
+    if (saved.group !== undefined) process.env.QG_MUTATION_GROUP = saved.group;
+  }
 
   assert.deepEqual(config.mutate, ['scripts/lib/diff-coverage.cjs', 'scripts/lib/console-ui.cjs']);
   assert.equal(config.thresholds.break, null);
