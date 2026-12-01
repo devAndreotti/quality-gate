@@ -6,7 +6,14 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { addedRanges, mergeReports, mutationScope, scopeFromDiff } = require('./lib/mutation-scope.cjs');
+const {
+  addedRanges,
+  baselineScope,
+  mergeReports,
+  mutationScope,
+  readBaseline,
+  scopeFromDiff,
+} = require('./lib/mutation-scope.cjs');
 
 for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete process.env[key];
 
@@ -254,4 +261,121 @@ test('mutationScope lê o diff e os testes de um repo git de verdade', (t) => {
     tests: ['scripts/lib-y.test.cjs', 'scripts/x.test.cjs'],
     untested: ['scripts/novo.cjs'],
   });
+});
+
+// ---- US3: ratchet (scripts/mutation-baseline.json) ----
+
+const BASELINE = {
+  'scripts/x.cjs': { score: 50, tests: ['scripts/k.test.cjs', 'scripts/x.test.cjs'] },
+  'scripts/lib/nao-mudou.cjs': { score: 70, tests: ['scripts/lib-nao-mudou.test.cjs'] },
+};
+
+test('scopeFromDiff com baseline: arquivo do baseline vira grupo inteiro com os tests do baseline', () => {
+  const scope = sortedGroups(scopeFromDiff(DIFF, TESTS, BASELINE));
+  assert.deepEqual(scope.groups, [
+    {
+      file: 'scripts/lib/w.cjs',
+      mutate: ['scripts/lib/w.cjs:1-1'],
+      tests: ['scripts/usa-w.test.cjs', 'scripts/w2.test.cjs'],
+    },
+    { file: 'scripts/lib/y.cjs', mutate: ['scripts/lib/y.cjs:3-4'], tests: ['scripts/lib-y.test.cjs'] },
+    { file: 'scripts/x.cjs', mutate: ['scripts/x.cjs'], tests: ['scripts/k.test.cjs', 'scripts/x.test.cjs'] },
+  ]);
+  assert.deepEqual(scope.mutate, ['scripts/lib/w.cjs:1-1', 'scripts/lib/y.cjs:3-4', 'scripts/x.cjs']);
+  assert.deepEqual(scope.tests, [
+    'scripts/k.test.cjs',
+    'scripts/lib-y.test.cjs',
+    'scripts/usa-w.test.cjs',
+    'scripts/w2.test.cjs',
+    'scripts/x.test.cjs',
+  ]);
+  assert.deepEqual(scope.untested, ['scripts/semteste.cjs', 'scripts/so-e2e.cjs']);
+});
+
+test('scopeFromDiff com baseline: vale mesmo com só linha vazia e sem teste por nome', () => {
+  const blank = fileDiff('scripts/lib/z.cjs', ['@@ -3,0 +4 @@', '+   ', '']).join('\n');
+  const baseline = { 'scripts/lib/z.cjs': { score: 10, tests: ['scripts/qualquer.test.cjs'] } };
+  assert.deepEqual(scopeFromDiff(blank, [], baseline), {
+    mutate: ['scripts/lib/z.cjs'],
+    groups: [
+      { file: 'scripts/lib/z.cjs', mutate: ['scripts/lib/z.cjs'], tests: ['scripts/qualquer.test.cjs'] },
+    ],
+    tests: ['scripts/qualquer.test.cjs'],
+    untested: [],
+  });
+  assert.deepEqual(scopeFromDiff(blank, []), { mutate: [], groups: [], tests: [], untested: [] });
+});
+
+test('baselineScope: um grupo por arquivo, inteiro, na ordem das chaves', () => {
+  assert.deepEqual(
+    baselineScope({
+      'scripts/z.cjs': { score: 1, tests: ['scripts/t1.test.cjs'] },
+      'scripts/a.cjs': { score: 2, tests: ['scripts/t1.test.cjs', 'scripts/t2.test.cjs'] },
+    }),
+    {
+      mutate: ['scripts/z.cjs', 'scripts/a.cjs'],
+      tests: ['scripts/t1.test.cjs', 'scripts/t2.test.cjs'],
+      untested: [],
+      groups: [
+        { file: 'scripts/z.cjs', mutate: ['scripts/z.cjs'], tests: ['scripts/t1.test.cjs'] },
+        {
+          file: 'scripts/a.cjs',
+          mutate: ['scripts/a.cjs'],
+          tests: ['scripts/t1.test.cjs', 'scripts/t2.test.cjs'],
+        },
+      ],
+    },
+  );
+  assert.deepEqual(baselineScope({}), { mutate: [], tests: [], untested: [], groups: [] });
+});
+
+test('readBaseline lê scripts/mutation-baseline.json ou devolve {}', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-baseline-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  assert.deepEqual(readBaseline(dir), {});
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  fs.writeFileSync(path.join(dir, 'scripts', 'mutation-baseline.json'), JSON.stringify(BASELINE));
+  assert.deepEqual(readBaseline(dir), BASELINE);
+});
+
+test('mutationScope: com base aplica o baseline no diff; sem base é o baselineScope', (t) => {
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'qg-test',
+    GIT_AUTHOR_EMAIL: 'test@example.invalid',
+    GIT_COMMITTER_NAME: 'qg-test',
+    GIT_COMMITTER_EMAIL: 'test@example.invalid',
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-mutbaseline-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const git = (...args) => childProcess.execFileSync('git', args, { cwd: dir, encoding: 'utf8', env });
+  const baseline = {
+    'scripts/lib/y.cjs': { score: 40, tests: ['scripts/outro.test.cjs'] },
+    'scripts/fixo.cjs': { score: 90, tests: ['scripts/fixo.test.cjs'] },
+  };
+  git('init', '-q', '-b', 'main');
+  fs.mkdirSync(path.join(dir, 'scripts', 'lib'), { recursive: true });
+  const put = (rel, content) => fs.writeFileSync(path.join(dir, rel), content);
+  put('scripts/mutation-baseline.json', JSON.stringify(baseline));
+  put('scripts/lib/y.cjs', 'module.exports = 1;\n');
+  put('scripts/lib-y.test.cjs', '// convenção\n');
+  put('scripts/outro.test.cjs', "require('./lib/y.cjs');\n");
+  put('scripts/fixo.cjs', 'module.exports = 2;\n');
+  put('scripts/fixo.test.cjs', '// fixo\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'chore: base');
+  git('checkout', '-q', '-b', 'pr');
+  put('scripts/lib/y.cjs', 'module.exports = 1;\nmodule.exports.b = 2;\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'feat: muda');
+  assert.deepEqual(mutationScope({ root: dir, base: 'main' }), {
+    mutate: ['scripts/lib/y.cjs'],
+    groups: [{ file: 'scripts/lib/y.cjs', mutate: ['scripts/lib/y.cjs'], tests: ['scripts/outro.test.cjs'] }],
+    tests: ['scripts/outro.test.cjs'],
+    untested: [],
+  });
+  const whole = baselineScope(baseline);
+  assert.deepEqual(mutationScope({ root: dir, base: null }), whole);
+  assert.deepEqual(mutationScope({ root: dir, base: '' }), whole);
+  assert.deepEqual(whole.mutate, ['scripts/lib/y.cjs', 'scripts/fixo.cjs']);
 });

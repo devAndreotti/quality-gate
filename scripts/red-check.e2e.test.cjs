@@ -219,31 +219,29 @@ test('cenário 4: módulo novo fica vermelho por carga, sem violação', (t) => 
   assert.equal(json.counts.verde, 0);
 });
 
-test('cenário 5: PR sem feat nem fix é pulado sem rodar teste', (t) => {
+test('cenário 5: o tipo do commit não decide; chore com teste fraco falha em block', (t) => {
   const repo = makeRepo(t, { mode: 'block' });
-  repo.commit('refactor: soma converte', { 'src/sum.cjs': SUM_NEW });
-  repo.commit('test: teste fraco', {
+  repo.commit('chore: soma converte', { 'src/sum.cjs': SUM_NEW });
+  repo.commit('refactor: teste fraco', {
     'test/sum.test.cjs': sumTest([IT_BASE, IT_FRACO], { marker: repo.marker }),
   });
-  repo.commit('docs: nada', { 'README.md': '# x\n' });
-  repo.commit('chore: nada', { 'README.md': '# y\n' });
   const { code, json } = run(repo.dir);
-  assert.equal(code, 0);
-  assert.equal(json.status, 'skipped');
-  assert.ok(json.reason, 'motivo vazio');
-  assert.ok(!fs.existsSync(repo.marker), 'teste executado');
+  assert.equal(code, 1);
+  assert.equal(json.status, 'failed');
+  assert.deepEqual(byFile(json, 'test/sum.test.cjs').green, ['sum > retorna algo']);
+  assert.ok(fs.existsSync(repo.marker), 'o teste rodou');
 });
 
-test('cenário 6: feat sem teste alterado é pulado', (t) => {
+test('cenário 6: sem teste alterado é pulado', (t) => {
   const repo = makeRepo(t, { mode: 'block' });
   repo.commit('feat: soma converte', { 'src/sum.cjs': SUM_NEW });
   const { code, json } = run(repo.dir);
   assert.equal(code, 0);
   assert.equal(json.status, 'skipped');
-  assert.ok(json.reason, 'motivo vazio');
+  assert.equal(json.reason, 'nenhum arquivo de teste novo ou alterado');
 });
 
-test('cenário 6: feat sem código de produção alterado é pulado', (t) => {
+test('cenário 6: só testes alterados é pulado', (t) => {
   const repo = makeRepo(t, { mode: 'block' });
   repo.commit('feat: só teste', {
     'test/sum.test.cjs': sumTest([IT_BASE, IT_FRACO], { marker: repo.marker }),
@@ -251,7 +249,8 @@ test('cenário 6: feat sem código de produção alterado é pulado', (t) => {
   const { code, json } = run(repo.dir);
   assert.equal(code, 0);
   assert.equal(json.status, 'skipped');
-  assert.ok(json.reason, 'motivo vazio');
+  assert.equal(json.reason, 'nenhum arquivo além de testes alterado');
+  assert.ok(!fs.existsSync(repo.marker), 'teste executado');
 });
 
 test('cenário 7: sem ci.redCheck o --ci pula e à mão roda como advisory', (t) => {

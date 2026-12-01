@@ -6,12 +6,15 @@ const test = require('node:test');
 
 const {
   collectMutants,
+  compareBaseline,
   evaluate,
+  fileScores,
   formatText,
   parseArgs,
   readMutationPolicy,
   runCli,
   score,
+  updateBaseline,
 } = require('./mutation-gate.cjs');
 
 // Relatório de fixture no formato do Stryker (mutation-testing-report-schema), sem rodar o Stryker.
@@ -97,14 +100,27 @@ test('formatText mostra score, mínimo, modo e os sobreviventes', () => {
 });
 
 test('parseArgs e readMutationPolicy: flags, padrões da policy e erros', () => {
-  assert.deepEqual(parseArgs(['--min-score', '75', '--mode', 'block', '--json', '--base', 'main']), {
-    report: 'reports/mutation/mutation.json',
-    base: 'main',
-    minScore: 75,
-    mode: 'block',
-    json: true,
-    root: process.cwd(),
-  });
+  // Só as chaves deste contrato; --baseline/--update-baseline (spec 013) somam chaves novas.
+  const { report, base, minScore, mode, json, root } = parseArgs([
+    '--min-score',
+    '75',
+    '--mode',
+    'block',
+    '--json',
+    '--base',
+    'main',
+  ]);
+  assert.deepEqual(
+    { report, base, minScore, mode, json, root },
+    {
+      report: 'reports/mutation/mutation.json',
+      base: 'main',
+      minScore: 75,
+      mode: 'block',
+      json: true,
+      root: process.cwd(),
+    },
+  );
   assert.throws(() => parseArgs(['--mode', 'strict']), /--mode precisa ser/);
   assert.throws(() => parseArgs(['--min-score', '200']), /--min-score precisa ser/);
   assert.throws(() => parseArgs(['--report']), /exige um valor/);
@@ -150,4 +166,130 @@ test('runCli lê o relatório e a policy do disco; o diff vem do git injetado', 
   assert.equal(runCli(['--mode'], io), 2);
   assert.match(err.at(-1), /Uso: node scripts\/mutation-gate\.cjs/);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ---- US3: ratchet do score por arquivo (spec 013) ----
+
+const RATCHET_REPORT = {
+  ...REPORT,
+  files: {
+    ...REPORT.files,
+    'src\\c.js': {
+      language: 'javascript',
+      source: '',
+      mutants: [mutant(1, 'Killed'), mutant(2, 'Killed'), mutant(3, 'Survived'), mutant(4, 'Ignored')],
+    },
+    'src/d.js': { language: 'javascript', source: '', mutants: [mutant(1, 'CompileError')] },
+  },
+};
+
+test('fileScores: score de todos os mutantes por arquivo, 2 casas, sem arquivo sem mutante válido', () => {
+  assert.deepEqual(fileScores(RATCHET_REPORT), { 'src/a.js': 50, 'src/b.js': 100, 'src/c.js': 66.67 });
+  assert.deepEqual(fileScores({ ...REPORT, files: {} }), {});
+});
+
+test('compareBaseline: regressão abaixo de baseline - tolerância, melhora acima do baseline', () => {
+  const baseline = {
+    'src/a.js': { score: 42.74, tests: [] },
+    'src/b.js': { score: 42.74, tests: [] },
+    'src/c.js': { score: 42.74, tests: [] },
+    'src/d.js': { score: 42.74, tests: [] },
+    'src/so-baseline.js': { score: 99, tests: [] },
+  };
+  const scores = {
+    'src/a.js': 42.23,
+    'src/b.js': 42.24,
+    'src/c.js': 42.74,
+    'src/d.js': 42.75,
+    'src/novo.js': 1,
+  };
+  assert.deepEqual(compareBaseline(scores, baseline), {
+    regressions: [{ file: 'src/a.js', score: 42.23, baseline: 42.74 }],
+    improved: [{ file: 'src/d.js', score: 42.75, baseline: 42.74 }],
+  });
+  assert.deepEqual(compareBaseline(scores, baseline, 0).regressions, [
+    { file: 'src/a.js', score: 42.23, baseline: 42.74 },
+    { file: 'src/b.js', score: 42.24, baseline: 42.74 },
+  ]);
+  assert.deepEqual(compareBaseline({}, baseline), { regressions: [], improved: [] });
+});
+
+test('updateBaseline: atualiza score só de quem já estava, mantém tests e os outros', () => {
+  const baseline = {
+    'src/a.js': { score: 40, tests: ['t/a.test.cjs'] },
+    'src/c.js': { score: 10, tests: ['t/c.test.cjs'] },
+  };
+  const copy = JSON.parse(JSON.stringify(baseline));
+  assert.deepEqual(updateBaseline(baseline, { 'src/a.js': 45.5, 'src/b.js': 90 }), {
+    'src/a.js': { score: 45.5, tests: ['t/a.test.cjs'] },
+    'src/c.js': { score: 10, tests: ['t/c.test.cjs'] },
+  });
+  assert.deepEqual(baseline, copy, 'não altera a entrada');
+});
+
+test('runCli --baseline: regressão reprova em block, avisa em advisory; --update-baseline grava', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-mutation-baseline-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const reportPath = path.join(dir, 'mutation.json');
+  fs.writeFileSync(reportPath, JSON.stringify(RATCHET_REPORT));
+  const baselinePath = path.join(dir, 'mutation-baseline.json');
+  const baseline = {
+    'src/a.js': { score: 60, tests: ['t/a.test.cjs'] },
+    'src/b.js': { score: 90, tests: ['t/b.test.cjs'] },
+    'src/fora.js': { score: 10, tests: ['t/fora.test.cjs'] },
+  };
+  fs.writeFileSync(baselinePath, JSON.stringify(baseline));
+  /** @param {string} mode */
+  const policy = (mode) => {
+    fs.mkdirSync(path.join(dir, '.quality-gate'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, '.quality-gate', 'policy.json'),
+      JSON.stringify({ ci: { mutation: { mode, minScore: 0 } } }),
+    );
+  };
+  const run = (...extra) => {
+    const out = [];
+    const err = [];
+    const code = runCli(['--root', dir, '--report', reportPath, '--baseline', baselinePath, ...extra], {
+      stdout: (s) => out.push(s),
+      stderr: (s) => err.push(s),
+    });
+    return { code, out: out.join('\n'), err: err.join('\n') };
+  };
+
+  policy('block');
+  const block = run();
+  assert.equal(block.code, 1, 'regressão de a.js reprova em block');
+  const regression = block.out.split('\n').find((l) => l.includes('src/a.js'));
+  assert.ok(regression, block.out);
+  assert.match(regression, /\b50\b/);
+  assert.match(regression, /\b60\b/);
+  assert.match(block.out, /--update-baseline/, 'b.js subiu de 90 para 100');
+
+  policy('advisory');
+  const advisory = run();
+  assert.equal(advisory.code, 0);
+  assert.ok(advisory.out.includes('src/a.js'), advisory.out);
+
+  policy('block');
+  fs.writeFileSync(baselinePath, JSON.stringify({ 'src/a.js': { score: 50.4, tests: [] } }));
+  assert.equal(run().code, 0, 'dentro da tolerância de 0,5');
+  fs.writeFileSync(baselinePath, JSON.stringify(baseline));
+
+  assert.equal(run('--update-baseline').code, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(baselinePath, 'utf8')), {
+    'src/a.js': { score: 50, tests: ['t/a.test.cjs'] },
+    'src/b.js': { score: 100, tests: ['t/b.test.cjs'] },
+    'src/fora.js': { score: 10, tests: ['t/fora.test.cjs'] },
+  });
+
+  const err = [];
+  assert.equal(
+    runCli(['--root', dir, '--report', reportPath, '--update-baseline'], {
+      stdout: () => {},
+      stderr: (s) => err.push(s),
+    }),
+    2,
+  );
+  assert.match(err.join('\n'), /--baseline/);
 });
