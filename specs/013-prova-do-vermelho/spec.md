@@ -30,7 +30,7 @@ O job `mutation` do `quality-extras.yml` deste repo era o piloto: 2 arquivos fix
 **Cenários de aceite**:
 
 1. **Dado** um PR que adiciona linhas em `scripts/x.cjs` e o repo tem `scripts/x.test.cjs`, **Quando** o job `mutation` roda, **Então** o Stryker muta só as faixas de linhas adicionadas (`scripts/x.cjs:10-14`), roda só `scripts/x.test.cjs`, e `node scripts/mutation-gate.cjs --base origin/main` decide pelo modo da policy, sem `continue-on-error` no job.
-2. **Dado** um arquivo de `scripts/lib/y.cjs` alterado, **Então** os testes que rodam são `scripts/lib-y.test.cjs` (convenção do repo) e todo teste que faz `require('./lib/y.cjs')`.
+2. **Dado** um arquivo de `scripts/lib/y.cjs` alterado, **Então** o teste que roda é `scripts/lib-y.test.cjs` (convenção do repo); sem ele, os testes que fazem `require('./lib/y.cjs')`. Cada arquivo de produção roda num `stryker run` próprio, só com os seus testes.
 3. **Dado** um arquivo de produção alterado sem teste correspondente, **Então** ele fica fora do `mutate` e aparece em `untested`; nenhum teste roda por ele.
 4. **Dado** `QG_MUTATION_BASE` ausente (push na `main`, uso local), **Quando** a config carrega, **Então** ela é o piloto de antes (`mutate` com os 2 arquivos e os 2 testes).
 
@@ -44,11 +44,18 @@ CommonJS, só biblioteca padrão. Exporta:
 - `scopeFromDiff(diffText: string, testFiles: Array<{ file: string, source: string }>) => { mutate: string[], tests: string[], untested: string[] }`
   - `diffText`: saída de `git diff --unified=0 <base>...HEAD`. Só arquivos de produção JS de `scripts/` (`.cjs`/`.js`, não `.mjs`, não `*.test.*`) com linha adicionada não vazia.
   - `mutate`: `"<arquivo>:<início>-<fim>"` por faixa de linhas adicionadas não vazias, na ordem do arquivo e da linha.
-  - `tests`: caminhos (`file`) dos testes que correspondem a algum arquivo do `mutate`, sem repetição, ordenados. Corresponde quando o nome segue a convenção (`scripts/x.cjs` <-> `scripts/x.test.cjs`; `scripts/lib/y.cjs` <-> `scripts/lib-y.test.cjs`) **ou** quando o `source` do teste contém o caminho do módulo relativo a `scripts/` entre aspas (`'./lib/y.cjs'`, `"./x.cjs"`), como em `require('./lib/console-ui.cjs')` no `lib-utilities.test.cjs`.
+  - `groups`: um item por arquivo de produção com teste, `{ file, mutate: string[], tests: string[] }`, na ordem do diff. `tests` do grupo: o teste de mesmo nome pela convenção (`scripts/x.cjs` <-> `scripts/x.test.cjs`; `scripts/lib/y.cjs` <-> `scripts/lib-y.test.cjs`); **só se não houver**, os testes cujo `source` contém o caminho do módulo relativo a `scripts/` entre aspas (`'./lib/y.cjs'`, `"./x.cjs"`), como `require('./lib/console-ui.cjs')` no `lib-utilities.test.cjs`. Testes `*.e2e.test.cjs` nunca entram (lentos demais para rodar por mutante).
+  - `tests`: união ordenada e sem repetição dos `tests` dos grupos.
   - `untested`: arquivos de produção com linha adicionada e sem teste correspondente (ficam fora do `mutate`).
 - `mutationScope({ root, base }) => mesmo formato`, lendo o diff e os arquivos de `git ls-files "scripts/*.test.cjs"` do repo em `root`.
 
-`stryker.pilot.config.mjs`: com `QG_MUTATION_BASE` definido, `mutate` = `scope.mutate` e `commandRunner.command` = `node --test <scope.tests separados por espaço>`; sem ele, o piloto de antes.
+`stryker.pilot.config.mjs`: com `QG_MUTATION_BASE` e `QG_MUTATION_GROUP=<índice>`, `mutate` e `commandRunner.command` (`node --test <tests do grupo>`) vêm de `scope.groups[índice]` e o JSON vai para `reports/mutation/group-<índice>.json`; com só `QG_MUTATION_BASE`, a união (`scope.mutate`, `scope.tests`); sem nenhum, o piloto de antes (JSON em `reports/mutation/mutation.json`).
+
+Job `mutation` (PR): um `stryker run` por grupo (cada um só com os testes do seu arquivo), depois `node scripts/lib/mutation-scope.cjs --merge reports/mutation` junta os `group-*.json` em `reports/mutation/mutation.json` (o `files` de todos), e o `mutation-gate.cjs` decide. `mergeReports(reports: object[]) => object`: o primeiro relatório com `files` = união dos `files` de todos.
+
+Por custo: `scripts/red-check.test.cjs` fica só com as funções puras; a integração com git e node de verdade (cenários 1–9 e os testes de workflow/template) vai para `scripts/red-check.e2e.test.cjs`, que continua na suíte (`npm test` roda `scripts/*.test.cjs`).
+
+Medido em 2026-12-01: `red-check.cjs` + `mutation-scope.cjs` dão 711 mutantes; com os 15 arquivos de teste da união por mutante, horas. `mutation-scope.cjs` sozinho com o próprio teste: 97 mutantes em 44 s.
 
 ### `scripts/red-check.cjs` (US1)
 
