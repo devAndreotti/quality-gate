@@ -143,6 +143,8 @@ test('runInit instala no modo company e o doctor não acusa arquivo faltando', (
     'sonar-project.properties',
     '.codex',
     'VERSION',
+    'scripts/dashboard-tui.mjs',
+    'scripts/menu-tui.mjs',
   ]) {
     assert.ok(!fs.existsSync(path.join(root, absent)), `não devia instalar ${absent}`);
   }
@@ -160,6 +162,8 @@ test('runInit instala no modo company e o doctor não acusa arquivo faltando', (
   assert.equal(doctor.mode, 'company');
   const files = doctor.checks.find((check) => check.name === 'Arquivos obrigatorios');
   assert.equal(files.level, 'ok', files.detail);
+  const tui = doctor.checks.find((check) => check.name === 'TUI rico (ink)');
+  assert.equal(tui.level, 'ok', tui.detail);
 });
 
 test('runInit completa policy incompleta sem perder o que o projeto definiu', () => {

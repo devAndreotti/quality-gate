@@ -42,6 +42,8 @@ const BLOCK_START = '<!-- quality-gate:start -->';
 const BLOCK_END = '<!-- quality-gate:end -->';
 // Do projeto depois de criados: o modo personal só grava se não existirem, e não entram no manifesto.
 const CREATE_ONLY = ['VERSION', 'CHANGELOG.md'];
+// Painéis ink gerados pelo build-tui (~75 mil linhas): o CI não usa, e o company não leva para o repo do cliente.
+const TUI_BUNDLES = ['scripts/dashboard-tui.mjs', 'scripts/menu-tui.mjs'];
 // Fora da cópia: testes e admin deste repo, dados locais e o que o projeto já tem de seu.
 const SKIP = [
   /\.test\.(c?js|ps1)$/,
@@ -541,7 +543,7 @@ function runInit(options = {}) {
   const files = installTargets(
     templateFiles(templateRoot, options.exec, { roots, experimental: install.experimental }),
     install.agents,
-  );
+  ).filter((file) => personal || !TUI_BUNDLES.includes(file));
   const conflicts = findConflicts(templateRoot, projectRoot, files);
   if (conflicts.length > 0 && !options.force) {
     throw new Error(
