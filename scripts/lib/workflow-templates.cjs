@@ -557,6 +557,7 @@ function summaryStep(name, command, extra = {}) {
   return [
     `      - name: ${name}`,
     ...(extra.if ? [`        if: ${extra.if}`] : []),
+    ...(extra.workingDirectory ? [`        working-directory: ${extra.workingDirectory}`] : []),
     '        run: |',
     '          set +e',
     `          ${command} > "$RUNNER_TEMP/out.txt" 2>&1`,
@@ -611,12 +612,14 @@ function nodeExtrasWorkflow(projectDir, options = {}) {
   ];
 
   const stryker = opts.strykerConfig;
+  // ci.mutation (spec 012): block tira o continue-on-error e o mutation-gate reprova abaixo do mínimo.
+  const mutationMode = opts.mutation?.mode === 'block' ? 'block' : 'advisory';
   const mutation = [
-    ...job('mutation', 'Mutação incremental (advisory)', {
+    ...job('mutation', `Mutação incremental (${mutationMode})`, {
       timeout: 30,
       workingDirectory: stryker ? workingDirectory : null,
     }),
-    '    continue-on-error: true',
+    ...(mutationMode === 'block' ? [] : ['    continue-on-error: true']),
     '    steps:',
     ...(stryker
       ? [
@@ -631,8 +634,14 @@ function nodeExtrasWorkflow(projectDir, options = {}) {
           `            stryker-incremental-refs/heads/${branches[0]}-`,
           ...runStep(
             'Stryker incremental',
-            `${EXEC[pm] || EXEC.npm} stryker run ${stryker} --incremental --incrementalFile .quality-gate/reports/stryker-incremental.json`,
+            `${EXEC[pm] || EXEC.npm} stryker run ${stryker} --incremental --incrementalFile .quality-gate/reports/stryker-incremental.json --reporters clear-text,json`,
           ),
+          ...summaryStep(
+            'Mutação no código novo',
+            `node scripts/mutation-gate.cjs --report ${rootPath(workingDirectory, 'reports/mutation/mutation.json')} --base "$BASE"`,
+            { if: onPr, workingDirectory: workingDirectory === '.' ? null : '.' },
+          ),
+          ...baseEnv,
         ]
       : echoSummary('Sem config do Stryker no projeto: mutação não roda.')),
   ];

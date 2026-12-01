@@ -1,0 +1,38 @@
+# Teste de ponta a ponta do gate (spec 012): projeto descartável, qg init --yes deste checkout e
+# os comandos reais, sem dublê. Só neste repo (o init não copia .github/ no modo company).
+# Ainda NÃO é check obrigatório: entrar em policy.ci.requiredChecks e na proteção de branch é
+# decisão do mantenedor (ver specs/012-verificacao-independente/plan.md).
+name: E2E
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: E2E (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ matrix.node }}
+      # Sem npm ci: o projeto descartável não tem dependências e o painel em Ink já vem empacotado.
+      - name: Teste de ponta a ponta
+        run: node scripts/e2e-smoke.cjs

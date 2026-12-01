@@ -215,6 +215,20 @@ test('policy lib validates policies, catches schema errors and handles state', (
     ),
   );
   assert.deepEqual(validatePolicy({ ...validPolicy, secretScan: { entropy: false } }), []);
+  // ci.mutation e ci.testFirst (spec 012): opcionais, validados quando existem.
+  const withCi = (ci) => validatePolicy({ ...validPolicy, ci: { ...validPolicy.ci, ...ci } });
+  assert.deepEqual(withCi({ mutation: { mode: 'block', minScore: 70 }, testFirst: 'advisory' }), []);
+  assert.deepEqual(withCi({ mutation: {}, testFirst: 'off' }), []);
+  assert.deepEqual(withCi({ mutation: { mode: 'strict', minScore: 101, extra: 1 }, testFirst: 'on' }), [
+    'ci.mutation: chave desconhecida extra',
+    'ci.mutation.mode precisa ser advisory ou block',
+    'ci.mutation.minScore precisa ser número entre 0 e 100',
+    'ci.testFirst precisa ser off, advisory ou block',
+  ]);
+  assert.deepEqual(withCi({ mutation: [] }), ['ci.mutation precisa ser objeto { mode, minScore }']);
+  assert.deepEqual(withCi({ mutation: { minScore: '60' } }), [
+    'ci.mutation.minScore precisa ser número entre 0 e 100',
+  ]);
   const badRules = validatePolicy({
     ...validPolicy,
     ci: { ...validPolicy.ci, prRules: [{ id: 'x', level: 'block', message: 'm', titlePattern: '(' }] },

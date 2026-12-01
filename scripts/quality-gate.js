@@ -91,8 +91,9 @@ function delta(current, baseline, higherIsBetter = true) {
 function collectCoverage(root) {
   const projectPaths = paths(root);
   let summary = readJSON(projectPaths.coverageSummary);
-  if (!summary?.total) {
-    // Sem coverage-summary.json, lê o lcov.info direto (o que o node --test e o c8 geram).
+  if (summary?.total?.lines?.pct == null) {
+    // Sem coverage-summary.json (ou um vazio, de uma rodada sem arquivos), lê o lcov.info direto
+    // (o que o node --test e o c8 geram).
     try {
       const lcov = fs.readFileSync(path.join(root, 'coverage', 'lcov.info'), 'utf8');
       summary = require('./test-coverage-ci.cjs').lcovToCoverageSummary(lcov);

@@ -375,7 +375,7 @@ test('toolSummaries: sem relatório pede o comando; skipped, erro, baseline e ve
   const empty = toolSummaries({});
   assert.deepEqual(
     empty.map((s) => s.caption),
-    ['rode qg diff', 'rode qg newcode', 'rode qg secrets', 'rode qg rules'],
+    ['rode qg diff', 'rode qg newcode', 'rode qg secrets', 'rode qg rules', 'rode qg testfirst'],
   );
   assert.ok(empty.every((s) => s.tone === 'other' && s.value === '—'));
   const [diff, newcode, secrets, rules] = toolSummaries({
@@ -458,4 +458,36 @@ test('TUI em Ink mostra a caixa FERRAMENTAS com os relatórios', (t) => {
   assert.match(r.stdout, /FERRAMENTAS/);
   assert.match(r.stdout, /1 ativo · 1 inativo · 0 não verificado/);
   assert.match(r.stdout, /rode qg rules/);
+});
+
+test('toolSummaries: Teste antes conta os arquivos com teste depois do código (spec 012)', () => {
+  const report = (status, mode) => ({
+    status,
+    mode,
+    counts: { antes: 1, junto: 2, depois: 1, 'sem-teste': 3 },
+    files: [
+      { file: 'src/a.js', verdict: 'depois' },
+      { file: 'src/b.js', verdict: 'antes' },
+    ],
+  });
+  const warned = toolSummaries({ testfirst: report('warned', 'advisory') })[4];
+  assert.deepEqual(
+    [warned.title, warned.tone, warned.value, warned.caption],
+    ['Teste antes', 'warn', '1', 'teste depois do código · antes 1 · junto 2 · advisory'],
+  );
+  assert.deepEqual(
+    warned.details.map((d) => [d.tone, d.text]),
+    [
+      ['warn', 'src/a.js: teste depois do código'],
+      ['other', '3 arquivo(s) sem teste no PR'],
+    ],
+  );
+  const failed = toolSummaries({ testfirst: report('failed', 'block') })[4];
+  assert.deepEqual([failed.tone, failed.details[0].tone], ['fail', 'fail']);
+  const passed = toolSummaries({ testfirst: { status: 'passed', mode: 'off', files: [] } })[4];
+  assert.deepEqual([passed.tone, passed.value, passed.details], ['ok', '0', []]);
+  const skipped = toolSummaries({ testfirst: { status: 'skipped', reason: 'nada' } })[4];
+  assert.equal(skipped.value, 'SKIPPED');
+  const odd = toolSummaries({ testfirst: { status: 'x', mode: 'off' } })[4];
+  assert.equal(odd.tone, 'other');
 });

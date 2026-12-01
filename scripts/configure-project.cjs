@@ -162,7 +162,10 @@ function configureNode(projectRoot, profile, dryRun, options = {}) {
   const policyPath = path.join(projectRoot, '.quality-gate', 'policy.json');
   const sonarPath = path.join(projectRoot, 'sonar-project.properties');
   const policy = readPolicy(projectRoot, options);
-  const workflowOptions = nodeWorkflowOptions(projectRoot, profile, options);
+  const workflowOptions = {
+    ...nodeWorkflowOptions(projectRoot, profile, options),
+    mutation: policy.ci?.mutation,
+  };
   policy.profile = 'strict-node';
   policy.project = {
     ...(policy.project || {}),
@@ -194,7 +197,7 @@ function configureNode(projectRoot, profile, dryRun, options = {}) {
     {
       status: dryRun ? 'planned' : 'updated',
       file: '.github/workflows/quality-extras.yml',
-      detail: `extras (mutação ${workflowOptions.strykerConfig ? 'ligada' : 'sem config do Stryker'})`,
+      detail: `extras (mutação ${workflowOptions.strykerConfig ? `ligada, ${workflowOptions.mutation?.mode || 'advisory'}` : 'sem config do Stryker'})`,
     },
     {
       status: dryRun ? 'planned' : 'updated',

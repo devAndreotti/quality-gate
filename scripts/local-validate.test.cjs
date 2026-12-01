@@ -386,3 +386,19 @@ test('perfil pr roda pr-rules com --report para o painel; company não roda', ()
     false,
   );
 });
+
+test('perfil pr roda test-first só com ci.testFirst advisory ou block (off é o padrão)', () => {
+  const project = tempProject();
+  const plan = () => buildValidationPlan({ projectRoot: project, now: '2026-11-30T00:00:00.000Z', pid: 1 });
+  const firstStep = () => plan().commands.find((command) => command.name === 'test-first');
+  assert.equal(firstStep(), undefined);
+  const policyPath = path.join(project, '.quality-gate', 'policy.json');
+  writeJson(policyPath, { ci: { testFirst: 'off' } });
+  assert.equal(firstStep(), undefined);
+  writeJson(policyPath, { ci: { testFirst: 'advisory' } });
+  const step = firstStep();
+  assert.deepEqual(step.args.slice(1), ['--report', '.quality-gate/reports/test-first.json']);
+  assert.match(step.requiresFile, /test-first\.cjs$/);
+  fs.writeFileSync(policyPath, '{ quebrado');
+  assert.ok(firstStep(), 'policy ilegível: roda e o test-first acusa o erro');
+});

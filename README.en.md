@@ -219,6 +219,7 @@ npm run qg -- help     # lists the commands
 | | `qg secrets --all\|--diff\|--history` | Keys, tokens and passwords, with a baseline (see below) |
 | | `qg commits` | Conventional Commits messages |
 | | `qg rules` | Repo PR rules (`ci.prRules`): files, size, title, body and labels |
+| | `qg testfirst [--base main] [--json]` | Did the test land before the code in the PR commits? Before, together, after or no test, per file (`ci.testFirst`) |
 | Panels | `qg dashboard` | Live terminal panel: ratchet, base-branch CI, PR and the latest `qg diff`, `newcode`, `secrets` and `rules` (`r` refreshes, `h` opens the HTML, `q` quits) |
 | | `qg html` | Writes `.quality-gate/reports/dashboard.html` and opens it in the browser |
 | | `qg snapshot [--pr N]` | Saves the branch's PR state to `.quality-gate/reports/pr-snapshot.json` |
@@ -229,10 +230,11 @@ npm run qg -- help     # lists the commands
 | | `qg fix` | Linters and formatters in fix mode (changes files) |
 | | `qg hook install\|uninstall\|status [--hook pre-commit]` | pre-push and pre-commit git hooks |
 | | `qg init` | Installs or updates the gate (run from the checkout) |
+| | `qg e2e [--keep]` | End-to-end test without test doubles in a throwaway project (run from the checkout; same as `npm run test:e2e`) |
 
 Exit codes: `0` ok, `1` the gate failed, `2` wrong usage or gate not installed.
 
-**Which copy runs.** Inside a project with the gate installed, the checkout's `qg` forwards to the project's `scripts/qg.cjs` (the same version CI uses) and warns when the two come from different commits. `init` and `fleet` always run from the checkout. `QG_USE_CHECKOUT=1` forces the checkout, to try a gate version before installing it. In a project without the gate, commands that need it exit with `2` and suggest `qg init`.
+**Which copy runs.** Inside a project with the gate installed, the checkout's `qg` forwards to the project's `scripts/qg.cjs` (the same version CI uses) and warns when the two come from different commits. `init`, `fleet` and `e2e` always run from the checkout. `QG_USE_CHECKOUT=1` forces the checkout, to try a gate version before installing it. In a project without the gate, commands that need it exit with `2` and suggest `qg init`.
 
 ### Daily flows
 
@@ -319,6 +321,20 @@ qg fleet open   # reopens the HTML without querying GitHub
 ```
 
 `advisory` (default) lists and exits `0`; `block` exits `1` when there is a new finding. `--strict` forces `block` for one run. In CI, the "Achados no código novo (lint e duplicação)" job in `quality-extras.yml` publishes both results in the PR summary.
+
+### Independent verification
+
+When the same author writes the code and the test, the test mirrors the code: the gate passed with 949 tests and 97% diff coverage, and one real run found 6 bugs (`npx` ENOENT on Windows hidden by a fake `spawn`, `qg rules` requiring `origin/main` with no remote, the ratchet not reading `lcov.info`). Three checks do not depend on who wrote the code (spec 012):
+
+- **End to end, no test doubles** (`npm run test:e2e`, `qg e2e`): creates a project in `os.tmpdir()` (`git init -b main`, `node --test` with LCOV coverage, a `.py` file), runs `qg init --yes` from this checkout and, on a branch with untested JS, a `.ts` file, a fake token generated at runtime and `ci.prRules`, the real commands: `doctor`, `coverage update`, `diff`, `newcode` (without ESLint it skips and exits 0), `secrets` (exits 1, relative path), `rules` (finds `main` on its own), `testfirst`, the HTML and the panel with `QG_TUI_ONCE=1`. Env without `GIT_*`, OK/FAIL checklist, exit 1 if any step fails, `--keep` keeps the folder. In CI, `e2e.yml` runs on Ubuntu and Windows with Node 22 and 26 (not a required check yet).
+- **Mutation on new code** (`ci.mutation`): the generated Quality Extras mutation job runs Stryker with a JSON report and `mutation-gate.cjs`, which counts only mutants on added lines. `advisory` (default) never fails; `block` fails below `minScore`. Changed the key? Run `qg init` again to regenerate the workflow.
+- **Test before code** (`ci.testFirst`, `qg testfirst`): for each production file in the PR, looks for the same-name test in the commits and says whether it landed before, together with, after the code or not at all. Only "after" is a violation. `off` (default) stays out of `qg pr`; `advisory` warns; `block` exits `1`. The panel gets a "Teste antes" card.
+
+Rule for agents (in `AGENTS.md`, the `babysit-pr` skill and the spec template): whoever writes the tests gets only the spec and the **acceptance scenarios** (Given/When/Then approved by a human), never the implementation; tests go in a commit before the code; whoever implements does not edit `*.test.*`.
+
+```json
+{ "ci": { "mutation": { "mode": "advisory", "minScore": 60 }, "testFirst": "off" } }
+```
 
 ### Fleet
 

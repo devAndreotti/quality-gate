@@ -256,12 +256,36 @@ function rulesSummary(report) {
   };
 }
 
+// qg testfirst (spec 012): quantos arquivos tiveram o teste num commit depois do código.
+function testFirstSummary(report) {
+  const base = { key: 'testfirst', title: 'Teste antes', details: [] };
+  if (!report) return missing(base, 'testfirst');
+  const early = skippedOrError(base, report);
+  if (early) return early;
+  const c = report.counts || {};
+  const details = (report.files || [])
+    .filter((f) => f.verdict === 'depois')
+    .map((f) => ({
+      tone: report.status === 'failed' ? 'fail' : 'warn',
+      text: `${f.file}: teste depois do código`,
+    }));
+  if (c['sem-teste']) details.push({ tone: 'other', text: `${c['sem-teste']} arquivo(s) sem teste no PR` });
+  return {
+    ...base,
+    tone: { passed: 'ok', warned: 'warn', failed: 'fail' }[report.status] || 'other',
+    value: String(c.depois || 0),
+    caption: `teste depois do código · antes ${c.antes || 0} · junto ${c.junto || 0} · ${report.mode}`,
+    details,
+  };
+}
+
 function toolSummaries(tools = {}) {
   return [
     diffSummary(tools.diff),
     newCodeSummary(tools.newcode),
     secretsSummary(tools.secrets),
     rulesSummary(tools.rules),
+    testFirstSummary(tools.testfirst),
   ];
 }
 

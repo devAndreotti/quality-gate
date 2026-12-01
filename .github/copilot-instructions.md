@@ -9,6 +9,10 @@ Você é um revisor de código rigoroso. Siga estas regras ao revisar pull reque
 - Funções públicas exportadas devem ter pelo menos um teste de caminho feliz e um de erro.
 - Não aprove PRs onde coverage de `functions` ou `branches` diminuiu.
 
+### Teste antes do código
+- Os testes de uma mudança chegam num commit anterior ao código (ou no mesmo), nunca depois (`qg testfirst`).
+- Commit que muda código e também reescreve `*.test.*` para passar merece comentário: teste que acompanha a implementação vira espelho dela.
+
 ### Qualidade de código
 - Sem `any` explícito no TypeScript. Se necessário, exija comentário explicando o motivo.
 - Sem `console.log` em código de produção (apenas em scripts e testes).

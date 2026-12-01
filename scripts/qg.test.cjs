@@ -60,6 +60,13 @@ test('resolve maps every command to its script and default arguments, passing ex
   assert.deepEqual(resolve(['snapshot', '--pr', '7'], ROOT, tmp).run.args.slice(0, 1), ['--output']);
   assert.deepEqual(resolve(['html'], ROOT, tmp).run.args.slice(-1), ['--open']);
   assert.deepEqual(resolve(['coverage'], ROOT).run.args, ['check']);
+  assert.deepEqual(resolve(['testfirst', '--base', 'main'], ROOT, tmp).run.args, [
+    '--report',
+    path.join(tmp, '.quality-gate', 'reports', 'test-first.json'),
+    '--base',
+    'main',
+  ]);
+  assert.deepEqual(resolve(['e2e', '--keep'], ROOT, tmp).run.args, ['--keep']);
   assert.deepEqual(resolve(['coverage', 'update'], ROOT).run.args, ['update']);
   for (const name of Object.keys(COMMANDS)) {
     const argv = name === 'babysit' ? [name, '7'] : [name];
@@ -242,6 +249,7 @@ test('locate prefers the project copy, warns when stale, blocks without the gate
   assert.match(locate('coverage', project, ROOT, exec, {}).block, /não tem o quality gate instalado/);
   assert.deepEqual(locate('secrets', project, ROOT, exec, {}), {});
   assert.deepEqual(locate('init', project, ROOT, exec, {}), {});
+  assert.match(locate('testfirst', project, ROOT, exec, {}).block, /não tem o quality gate/);
   fs.mkdirSync(path.join(project, 'scripts'));
   fs.mkdirSync(path.join(project, '.quality-gate'));
   fs.writeFileSync(path.join(project, 'scripts', 'qg.cjs'), '');
@@ -253,6 +261,8 @@ test('locate prefers the project copy, warns when stale, blocks without the gate
   fs.writeFileSync(path.join(project, '.quality-gate', 'VERSION'), '1.0.0\ncommit bbbbbbb\n');
   assert.equal(locate('coverage', project, ROOT, exec, {}).warn, null);
   assert.deepEqual(locate('coverage', project, ROOT, exec, { QG_USE_CHECKOUT: '1' }), {});
+  // e2e instala o gate do checkout: nunca delega para a cópia do projeto.
+  assert.deepEqual(locate('e2e', project, ROOT, exec, {}), {});
   assert.deepEqual(
     locate('coverage', ROOT, ROOT, () => ROOT, {}),
     {},

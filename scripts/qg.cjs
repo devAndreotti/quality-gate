@@ -87,6 +87,13 @@ const GROUPS = [
         title: 'Regras de PR',
         desc: 'regras do repo em ci.prRules (arquivos, título, labels)',
       },
+      {
+        key: 't',
+        name: 'testfirst',
+        icon: 0xf0668,
+        title: 'Teste antes',
+        desc: 'o teste chegou antes do código nos commits do PR? (ci.testFirst)',
+      },
     ],
   },
   {
@@ -171,6 +178,14 @@ const GROUPS = [
         desc: 'rode do checkout do gate',
         menu: false,
       },
+      {
+        key: 'g',
+        name: 'e2e',
+        icon: 0xf0668,
+        title: 'Ponta a ponta',
+        desc: 'projeto descartável com o gate instalado e os comandos reais (checkout do gate)',
+        menu: false,
+      },
     ],
   },
 ];
@@ -228,6 +243,8 @@ const COMMANDS = {
   commits: { script: 'commit-lint.cjs', args: [] },
   // Base padrão: --base, BASE_SHA ou origin/<policy.install.branches[0]> (resolvida no script).
   rules: { script: 'pr-rules.cjs', args: (cwd, extras) => withReport('rules', cwd, extras, []) },
+  testfirst: { script: 'test-first.cjs', args: (cwd, extras) => withReport('testfirst', cwd, extras, []) },
+  e2e: { script: 'e2e-smoke.cjs', args: [] },
   fleet: {
     script: 'fleet-github.cjs',
     args: (cwd, extras) =>
@@ -295,6 +312,7 @@ const NEEDS_PROJECT = new Set([
   'newcode',
   'newdup',
   'rules',
+  'testfirst',
   'doctor',
   'status',
   'fix',
@@ -310,7 +328,8 @@ function samePath(a, b) {
 // Devolve { delegate, warn } para repassar ao projeto, { block } se faltar o gate, ou {}.
 // QG_USE_CHECKOUT=1 força o checkout (testar uma versão do gate antes de instalá-la).
 function locate(name, cwd, selfRoot, exec = git, env = process.env) {
-  if (name === 'init' || name === 'fleet' || env.QG_USE_CHECKOUT === '1') return {};
+  // e2e instala o gate do checkout num projeto descartável: roda sempre do checkout.
+  if (['init', 'fleet', 'e2e'].includes(name) || env.QG_USE_CHECKOUT === '1') return {};
   const top = exec(cwd, 'git', ['rev-parse', '--show-toplevel']);
   const project = path.resolve(top || cwd);
   if (samePath(project, selfRoot)) return {};
@@ -456,9 +475,19 @@ const DETAILS = {
       'qg rules --sarif .quality-gate/reports/pr-rules.sarif',
     ],
   ],
+  testfirst: [
+    'Verificação independente (spec 012): lê os commits do PR (base..HEAD, sem merges) e, para cada arquivo de produção alterado, procura o teste de mesmo nome (x.test.cjs, lib-x.test.cjs, test_x.py). Veredito: antes, junto, depois (o teste só chegou num commit posterior ao código) ou sem teste. Só "depois" é violação. Modo em ci.testFirst: off (padrão; fora do qg pr), advisory ou block (sai 1 com teste depois do código).',
+    'lê o git log contra a base (--base, BASE_SHA ou origin/<base>, com a branch local quando não há remoto); grava .quality-gate/reports/test-first.json para o painel',
+    ['qg testfirst', 'qg testfirst --base main --json'],
+  ],
+  e2e: [
+    'Teste de ponta a ponta sem dublê: cria um projeto descartável no diretório temporário, roda qg init --yes deste checkout e os comandos reais (doctor, coverage update, diff, newcode, secrets, rules, testfirst, HTML e painel), conferindo exit code e saída. Imprime um checklist OK/FAIL. Lento: fica fora da suíte padrão (npm run test:e2e; no CI, o workflow e2e.yml).',
+    'grava só no diretório temporário, apagado no fim (--keep mantém); roda do checkout do gate',
+    ['qg e2e', 'qg e2e --keep'],
+  ],
   dashboard: [
     'Painel ao vivo no terminal: ratchet, CI da branch base, PR e o último resultado de cada ferramenta (cobertura do diff com os relatórios e o resultado por linguagem, código novo por ferramenta, segredos com as regras e o --verify, regras de PR). Teclas: r atualiza, h abre o HTML, q sai.',
-    'lê coverage/, o snapshot do PR, os relatórios em .quality-gate/reports/ (qg diff, newcode, secrets, rules) e o GitHub (gh)',
+    'lê coverage/, o snapshot do PR, os relatórios em .quality-gate/reports/ (qg diff, newcode, secrets, rules, testfirst) e o GitHub (gh)',
     ['qg dashboard'],
   ],
   html: [

@@ -370,7 +370,10 @@ function checkModuleMode(root) {
   };
 }
 
-function checkRichTui(root) {
+function checkRichTui(root, mode) {
+  if (mode === 'company') {
+    return { level: 'ok', name: 'TUI rico (ink)', detail: 'modo company: só o modo texto (painéis ink ficam fora do repo)' };
+  }
   const bundles = ['dashboard-tui.mjs', 'menu-tui.mjs'];
   const missing = bundles.filter((file) => !exists(root, `scripts/${file}`));
   const hasFallback = exists(root, 'scripts/dashboard.cjs');
@@ -497,7 +500,7 @@ function analyzeQualityGate(options = {}) {
     safeCheck('baseline.json real', () => checkBaseline(root)),
     safeCheck('Modo de modulo Node', () => checkModuleMode(root)),
     safeCheck('Dry-run de scripts mutaveis', () => checkDryRunSupport(root)),
-    safeCheck('TUI rico (ink)', () => checkRichTui(root)),
+    safeCheck('TUI rico (ink)', () => checkRichTui(root, mode)),
     safeCheck('Gerenciador de pacotes', () => checkPackageManager(root, options.runPackageManager)),
     safeCheck('Ferramentas', () => checkTools(root, policy)),
   );

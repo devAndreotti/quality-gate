@@ -127,6 +127,14 @@ O campo `actions` dita as correções deste ciclo.
 | `ready_with_advisory` | required verde e merge liberado, mas advisory falhou | reportar pronto com risco explicito |
 | `escalate` | bloqueador ambíguo | reportar ao usuário com contexto completo |
 
+## Testes: verificação independente
+
+Teste escrito por quem escreveu o código vira espelho do código. Quando a correção pede teste novo:
+
+- O agente que escreve os testes recebe só a spec e os cenários de aceite (Dado/Quando/Então), nunca a implementação.
+- Os testes vão num commit **antes** do código (`qg testfirst` confere a ordem nos commits do PR).
+- Quem implementa não edita `*.test.*`; teste errado volta para quem escreveu os testes.
+
 ## Regras de commit/push
 
 - Commit e push após **cada** correção, nunca acumule vários fixes sem push.
