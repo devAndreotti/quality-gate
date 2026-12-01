@@ -166,7 +166,8 @@ jobs:
         if: steps.changed.outputs.run == 'true'
         env:
           MUTATE: ${{ steps.changed.outputs.mutate }}
-          GROUPS: ${{ steps.changed.outputs.groups }}
+          # Não GROUPS: no bash é variável especial (grupos do usuário) e ignora o valor.
+          GROUP_COUNT: ${{ steps.changed.outputs.groups }}
           QG_MUTATION_BASE: ${{ github.event_name == 'pull_request' && 'origin/main' || '' }}
         run: |
           if [ -z "$QG_MUTATION_BASE" ]; then
@@ -174,7 +175,7 @@ jobs:
             exit 0
           fi
           echo "Faixas: $MUTATE"
-          for i in $(seq 0 $((GROUPS - 1))); do
+          for i in $(seq 0 $((GROUP_COUNT - 1))); do
             QG_MUTATION_GROUP="$i" npx --no-install stryker run stryker.pilot.config.mjs
           done
           node scripts/lib/mutation-scope.cjs --merge reports/mutation

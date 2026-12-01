@@ -40,6 +40,9 @@ export default {
   thresholds: { high: 80, low: 60, break: null },
   timeoutMS: 60000,
   tempDirName: '.stryker-tmp',
+  // Por grupo, no lugar: a cópia do Stryker não tem .git, e os testes do init (catalog, policy,
+  // workflow-templates) precisam dele. O Stryker restaura os arquivos no fim.
+  inPlace: Boolean(group),
   cleanTempDir: true,
   // Incremental: reaproveita os resultados de mutantes cujo código e testes não mudaram.
   // O arquivo fica em .quality-gate/reports/ (ignorado) e o CI o guarda com actions/cache.
