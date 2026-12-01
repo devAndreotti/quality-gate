@@ -20,7 +20,7 @@ const { baseBranch } = require('./lib/base-branch.cjs');
 const { RED_CHECK_MODES, readProjectPolicy } = require('./lib/policy.cjs');
 const { writeJson } = require('./lib/sarif.cjs');
 const { localFallback } = require('./pr-rules.cjs');
-const { isProductionFile } = require('./test-first.cjs');
+const { isTestFile } = require('./test-first.cjs');
 
 const MAX_BUFFER = 64 * 1024 * 1024;
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -86,16 +86,21 @@ function isLoadError(cases, testFile) {
   return last === base || last.includes(stem);
 }
 
+// "[regressão]" no nome declara guarda de comportamento que não muda: pode passar no código antigo.
+const isGuard = (name) => /\[regress(?:ã|a)o\]/i.test(name);
+
 function classifyFile({ file, before, after }) {
-  if (isLoadError(after, file)) return { file, verdict: 'carga', newTests: [], green: [] };
+  if (isLoadError(after, file)) return { file, verdict: 'carga', newTests: [], green: [], guards: [] };
   const known = new Set(before && !isLoadError(before, file) ? before.map((c) => c.name) : []);
   const fresh = (after || []).filter((c) => !c.skipped && !known.has(c.name));
   const newTests = fresh.map((c) => c.name);
-  const green = fresh.filter((c) => !c.failed).map((c) => c.name);
+  const guards = newTests.filter(isGuard);
+  const checked = fresh.filter((c) => !isGuard(c.name));
+  const green = checked.filter((c) => !c.failed).map((c) => c.name);
   let verdict = 'sem-teste-novo';
   if (green.length) verdict = 'verde';
-  else if (newTests.length) verdict = 'vermelho';
-  return { file, verdict, newTests, green };
+  else if (checked.length) verdict = 'vermelho';
+  return { file, verdict, newTests, green, guards };
 }
 
 /** @param {{ files: any[], mode: string, base?: string, skippedReason?: string }} input */
@@ -119,6 +124,7 @@ function formatText(result) {
   ];
   for (const f of result.files) {
     for (const name of f.green) lines.push(`  ▲ ${f.file}: "${name}" passa no código antigo (verde)`);
+    for (const name of f.guards || []) lines.push(`  · ${f.file}: "${name}" é guarda de regressão`);
     if (f.verdict === 'carga')
       lines.push(`  · ${f.file}: vermelho por carga (módulo novo); quem cobra o assert é a mutação`);
   }
@@ -336,9 +342,11 @@ function run(args, env) {
 
   const changes = parseNameStatus(git(root, ['diff', '--name-status', '--no-renames', mergeBase, 'HEAD']));
   const tests = changes.filter((c) => ['A', 'M'].includes(c.status) && isRunnableTest(c.file));
-  const prod = changes.filter((c) => isProductionFile(c.file) && !isRunnableTest(c.file));
+  // Tudo que não é teste volta para a base: código, mas também config, workflow e dados que o
+  // teste lê (senão o teste confere a versão do PR e passa à toa).
+  const prod = changes.filter((c) => !isTestFile(c.file));
   if (!tests.length) return skip('nenhum arquivo de teste novo ou alterado');
-  if (!prod.length) return skip('nenhum código de produção alterado');
+  if (!prod.length) return skip('nenhum arquivo além de testes alterado');
   const runner = !policy.command && tests.some((t) => !t.file.endsWith('.py')) && otherRunner(root);
   if (runner) return skip(`projeto usa ${runner}: defina ci.redCheck.command com {file} e {junit}`);
 
