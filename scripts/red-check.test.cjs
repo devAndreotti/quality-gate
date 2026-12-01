@@ -62,6 +62,7 @@ test('classifyFile dá os quatro vereditos', () => {
     verdict: 'carga',
     newTests: [],
     green: [],
+    guards: [],
   });
   const before = [tc('a')];
   const verde = classifyFile({ file, before, after: [tc('a'), tc('b'), tc('c', true)] });
@@ -92,6 +93,35 @@ test('classifyFile: before nulo ou com erro de carga conta como vazio', () => {
   assert.equal(carga.verdict, 'verde');
   assert.deepEqual(carga.newTests, ['f.test.cjs', 'g']);
   assert.deepEqual(carga.green, ['f.test.cjs']);
+});
+
+test('classifyFile: guardas [regressão] ficam em guards, fora de green e do veredito', () => {
+  const file = 'test/f.test.cjs';
+  const before = [tc('a')];
+  const soGuardas = classifyFile({
+    file,
+    before,
+    after: [tc('a'), tc('[regressão] mantém a'), tc('g > [REGRESSAO] mantém b'), tc('[Regressão] c', true)],
+  });
+  assert.equal(soGuardas.verdict, 'sem-teste-novo');
+  assert.deepEqual(soGuardas.green, []);
+  assert.deepEqual(soGuardas.guards, ['[regressão] mantém a', 'g > [REGRESSAO] mantém b', '[Regressão] c']);
+  assert.deepEqual(soGuardas.newTests, ['[regressão] mantém a', 'g > [REGRESSAO] mantém b', '[Regressão] c']);
+
+  const misto = classifyFile({ file, before, after: [tc('a'), tc('[regressao] x'), tc('novo', true)] });
+  assert.equal(misto.verdict, 'vermelho');
+  assert.deepEqual(misto.green, []);
+  assert.deepEqual(misto.guards, ['[regressao] x']);
+  assert.deepEqual(misto.newTests, ['[regressao] x', 'novo']);
+
+  const verde = classifyFile({ file, before, after: [tc('[regressão] y'), tc('fraco')] });
+  assert.equal(verde.verdict, 'verde');
+  assert.deepEqual(verde.green, ['fraco']);
+  assert.deepEqual(verde.guards, ['[regressão] y']);
+
+  const semGuarda = classifyFile({ file, before, after: [tc('a'), tc('regressão sem colchete')] });
+  assert.equal(semGuarda.verdict, 'verde');
+  assert.deepEqual(semGuarda.guards, []);
 });
 
 const fileResult = (file, verdict, green = []) => ({ file, verdict, newTests: green, green });

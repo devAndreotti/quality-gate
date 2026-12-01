@@ -53,9 +53,9 @@ function sumTest(its, { top = '', marker } = {}) {
 
 /**
  * @param {any} t
- * @param {{ mode?: string }} [opts]
+ * @param {{ mode?: string, baseFiles?: Record<string, string> }} [opts]
  */
-function makeRepo(t, { mode } = {}) {
+function makeRepo(t, { mode, baseFiles = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-red-'));
   const marker = `${dir}-marker`;
   t.after(() => {
@@ -77,6 +77,7 @@ function makeRepo(t, { mode } = {}) {
     'package.json': '{ "name": "descartavel", "private": true }\n',
     'src/sum.cjs': SUM_BASE,
     'test/sum.test.cjs': sumTest([IT_BASE]),
+    ...baseFiles,
   });
   if (mode !== undefined)
     write({ '.quality-gate/policy.json': JSON.stringify({ ci: { redCheck: { mode } } }) });
@@ -302,6 +303,46 @@ test('cenário 8: base inexistente sai com 2 e a mensagem', (t) => {
     .filter((l) => l.startsWith('worktree '));
   assert.equal(worktrees.length, 1);
   assert.equal(git(repo.dir, 'status', '--porcelain'), '');
+});
+
+test('cenário 10: config lida pelo teste volta para a base e o teste novo fica vermelho', (t) => {
+  const repo = makeRepo(t, { mode: 'block', baseFiles: { 'config/valor.json': '{ "limite": 5 }\n' } });
+  repo.commit('feat: limite novo', {
+    'config/valor.json': '{ "limite": 10 }\n',
+    'test/valor.test.cjs': [
+      "const assert = require('node:assert/strict');",
+      "const test = require('node:test');",
+      "const { limite } = require('../config/valor.json');",
+      "test('limite é 10', () => assert.equal(limite, 10));",
+      '',
+    ].join('\n'),
+  });
+  const { code, json } = run(repo.dir);
+  assert.equal(code, 0);
+  assert.equal(json.status, 'passed');
+  const valor = byFile(json, 'test/valor.test.cjs');
+  assert.equal(valor.verdict, 'vermelho');
+  assert.deepEqual(valor.newTests, ['limite é 10']);
+});
+
+test('cenário 11: guarda [regressão] que passa no código antigo não é violação', (t) => {
+  const repo = makeRepo(t, { mode: 'block' });
+  const guard = "  it('[regressão] soma 2 e 3', () => assert.equal(sum(2, 3), 5));";
+  repo.commit('feat: soma strings numéricas', {
+    'src/sum.cjs': SUM_NEW,
+    'test/sum.test.cjs': sumTest([IT_BASE, guard]),
+  });
+  const { code, json } = run(repo.dir);
+  assert.equal(code, 0);
+  assert.equal(json.status, 'passed');
+  const sum = byFile(json, 'test/sum.test.cjs');
+  assert.equal(sum.verdict, 'sem-teste-novo');
+  assert.deepEqual(sum.guards, ['sum > [regressão] soma 2 e 3']);
+  assert.deepEqual(sum.green, []);
+  const text = run(repo.dir, []);
+  assert.equal(text.code, 0);
+  assert.match(text.stdout, /^Prova do vermelho: PASSED\b/);
+  assert.ok(text.stdout.includes('sum > [regressão] soma 2 e 3'), text.stdout);
 });
 
 test('template Node e workflow do repo rodam a prova do vermelho com --ci só em pull_request', () => {

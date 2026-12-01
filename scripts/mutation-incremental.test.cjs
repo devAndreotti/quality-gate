@@ -63,7 +63,7 @@ test('mutation job decide pela policy: escopo do mutation-scope, base para o Str
     assert.match(line, /^\s*(- )?(if:|[A-Z_]+:)/, line);
 });
 
-test('cenário 4 da US2: sem QG_MUTATION_BASE a config é o piloto de 2 arquivos e 2 testes', async () => {
+test('[regressão] cenário 4 da US2: sem QG_MUTATION_BASE a config é o piloto de 2 arquivos e 2 testes', async () => {
   const config = await loadConfig();
   assert.deepEqual(config.mutate, ['scripts/lib/diff-coverage.cjs', 'scripts/lib/console-ui.cjs']);
   assert.equal(

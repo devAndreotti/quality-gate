@@ -21,6 +21,8 @@ Quem revisa um PR `feat`/`fix` roda `qg red` (ou o passo do CI) e vê, por arqui
 6. **Dado** um PR `feat` sem teste alterado, ou sem código de produção alterado, **Quando** rodo `qg red`, **Então** o status é SKIPPED com o motivo, exit 0.
 7. **Dado** `ci.redCheck` ausente (modo `off`), **Quando** o passo do CI roda com `--ci`, **Então** sai SKIPPED sem executar nada; **Quando** rodo `qg red` à mão, **Então** roda como advisory.
 8. **Dado** `ci.redCheck.mode` inválido, ou uma base que não existe, **Quando** rodo `qg red`, **Então** o exit é 2 com a mensagem do erro.
+10. **Dado** um PR `feat` que muda um arquivo de config lido pelo teste (ex.: `.quality-gate/policy.json`, um YAML, um `.mjs`) e um teste novo que confere o valor novo, **Quando** rodo `qg red`, **Então** o teste fica vermelho: todo arquivo alterado que não é teste volta para a base, não só código. (Achado ao rodar o gate neste PR.)
+11. **Dado** um teste novo com `[regressão]` no nome (guarda de comportamento que não muda), **Quando** ele passa no código antigo, **Então** não é violação: aparece em `guards` e na saída como guarda.
 9. **Dado** qualquer execução, **Quando** termina, **Então** o worktree temporário foi removido (`git worktree list` só mostra o checkout original) e o checkout do usuário não mudou.
 
 ### US2 - Mutação bloqueante no código novo deste repo (P1)
@@ -66,7 +68,8 @@ Script `scripts/red-check.cjs`, CommonJS, só biblioteca padrão do Node. Export
   - `failed` = o testcase tem filho `<failure` ou `<error`. `skipped` = tem filho `<skipped`.
   - Valores de atributo podem conter `>` cru (o reporter do Node escreve `&lt;y>`).
 - `isLoadError(cases, testFile) => boolean`: verdadeiro quando há exatamente um caso, ele falhou, e o nome (último segmento após `" > "`) é o nome do arquivo (`basename`) ou contém o nome sem extensão.
-- `classifyFile({ file, before, after }) => { file, verdict, newTests, green }`
+- `classifyFile({ file, before, after }) => { file, verdict, newTests, green, guards }`
+  - `guards`: nomes dos testes novos com `[regressão]` no nome (sem diferenciar maiúsculas, aceita `regressao`); não entram em `green` nem decidem o veredito (um arquivo só com guardas é `'sem-teste-novo'`). `newTests` continua com todos os novos.
   - `after`: casos do teste do PR rodado no código da base. `before`: casos do teste da base rodado no código da base, ou `null` se o arquivo de teste é novo.
   - `verdict`: `'carga'` se `isLoadError(after, file)`; senão `'verde'` se algum teste novo não falhou; senão `'vermelho'` se há teste novo; senão `'sem-teste-novo'`.
   - Teste novo = caso de `after` não pulado cujo `name` não está nos nomes de `before` (`before` nulo ou com erro de carga conta como vazio).
@@ -79,7 +82,7 @@ Script `scripts/red-check.cjs`, CommonJS, só biblioteca padrão do Node. Export
 - `formatText(result) => string`: primeira linha `Prova do vermelho: <STATUS>`; cada teste verde numa linha com o arquivo e o nome.
 - `runCli(argv, io?) => number` (exit code). Opções: `--base <ref>`, `--root <dir>`, `--json`, `--report <arquivo>`, `--ci`. `io`: `{ stdout, stderr, env }` (funções de saída recebem uma string). Base padrão: `--base`, `BASE_SHA` ou `origin/<branch base>` (com fallback para a branch local sem remoto).
 
-Execução: worktree temporário (`git worktree add --detach`) no HEAD; os arquivos de produção alterados voltam para o merge-base (os adicionados no PR são apagados); para cada arquivo de teste alterado, roda a versão da base (se existir) e a do PR, cada uma com saída JUnit. Runner: `ci.redCheck.command` (com `{file}` e `{junit}`) se definido; `.py` com `uv run pytest <file> --junitxml <junit>`; JS com `node --test --test-reporter=junit`. Projeto JS com `jest`, `vitest` ou `mocha` nas dependências e sem `command`: SKIPPED com o motivo. `node_modules` e `.venv` do checkout entram no worktree por link.
+Execução: worktree temporário (`git worktree add --detach`) no HEAD; todo arquivo alterado que não é teste (código, config, workflow, docs; teste = `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.py` ou dentro de `test/`, `tests/`, `__tests__/`) volta para o merge-base (os adicionados no PR são apagados); "sem código de produção alterado" (cenário 6) passa a ser "nenhum arquivo além de testes alterado"; para cada arquivo de teste alterado, roda a versão da base (se existir) e a do PR, cada uma com saída JUnit. Runner: `ci.redCheck.command` (com `{file}` e `{junit}`) se definido; `.py` com `uv run pytest <file> --junitxml <junit>`; JS com `node --test --test-reporter=junit`. Projeto JS com `jest`, `vitest` ou `mocha` nas dependências e sem `command`: SKIPPED com o motivo. `node_modules` e `.venv` do checkout entram no worktree por link.
 
 Policy: `ci.redCheck: { mode: off|advisory|block, command?: string }`, padrão `off`.
 
