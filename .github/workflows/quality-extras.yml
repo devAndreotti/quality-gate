@@ -138,11 +138,11 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const s = require("./scripts/lib/mutation-scope.cjs").mutationScope({ root: ".", base: "origin/main" });
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `mutate=${s.mutate.join(",")}\nrun=${s.mutate.length > 0}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `mutate=${s.mutate.join(",")}\ngroups=${s.groups.length}\nrun=${s.mutate.length > 0}\n`);
             const notes = [];
             if (!s.mutate.length) notes.push("Nenhuma linha nova com teste correspondente: Stryker não roda.");
             if (s.untested.length) notes.push(`Sem teste correspondente (fora da mutação): ${s.untested.join(", ")}`);
-            if (s.mutate.length) notes.push(`Mutação em ${s.mutate.join(", ")} com ${s.tests.join(" ")}`);
+            for (const g of s.groups) notes.push(`Mutação em ${g.mutate.join(", ")} com ${g.tests.join(" ")}`);
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, notes.join("\n") + "\n");
           '
 
@@ -160,17 +160,24 @@ jobs:
             stryker-incremental-${{ github.ref }}-
             stryker-incremental-refs/heads/main-
 
-      - name: Stryker incremental
+      # Um stryker run por arquivo (QG_MUTATION_GROUP), cada um só com os testes dele; o --merge
+      # junta os relatórios em reports/mutation/mutation.json para o mutation-gate.
+      - name: Stryker por arquivo
         if: steps.changed.outputs.run == 'true'
         env:
           MUTATE: ${{ steps.changed.outputs.mutate }}
+          GROUPS: ${{ steps.changed.outputs.groups }}
           QG_MUTATION_BASE: ${{ github.event_name == 'pull_request' && 'origin/main' || '' }}
         run: |
-          if [ -n "$MUTATE" ]; then
-            npx --no-install stryker run stryker.pilot.config.mjs --mutate "$MUTATE"
-          else
+          if [ -z "$QG_MUTATION_BASE" ]; then
             npx --no-install stryker run stryker.pilot.config.mjs
+            exit 0
           fi
+          echo "Faixas: $MUTATE"
+          for i in $(seq 0 $((GROUPS - 1))); do
+            QG_MUTATION_GROUP="$i" npx --no-install stryker run stryker.pilot.config.mjs
+          done
+          node scripts/lib/mutation-scope.cjs --merge reports/mutation
 
       # Modo em policy.ci.mutation: advisory sai 0 e só lista; block sai 1 abaixo de minScore.
       - name: Mutação no código novo (policy ci.mutation)
