@@ -5,7 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { evaluateDiffCoverage, isGatedSource } = require('./lib/diff-coverage.cjs');
-const { formatReport, parseArgs, runDiffCoverageGate } = require('./diff-coverage-gate.cjs');
+const { formatReport, main, parseArgs, runDiffCoverageGate } = require('./diff-coverage-gate.cjs');
 
 const ENABLED = { enabled: true, minPercentage: 90, blockOnFailure: true };
 
@@ -120,7 +120,7 @@ test('runDiffCoverageGate fails closed when the LCOV file is missing', () => {
     diffText: diffFor('scripts/a.cjs', ['const x = 1;']),
   });
   assert.equal(r.status, 'error');
-  assert.match(r.reason, /LCOV nao encontrado/);
+  assert.match(r.reason, /relatorio de cobertura nao encontrado .*lcov\.info/);
 });
 
 test('runDiffCoverageGate fails closed when git diff cannot run', () => {
@@ -163,11 +163,12 @@ test('formatReport lists untested files and uncovered lines', () => {
   assert.match(text, /scripts\/new\.cjs/);
 });
 
-test('parseArgs reads --base, --lcov and --json', () => {
-  const a = parseArgs(['--base', 'abc123', '--lcov=out/lcov.info', '--json']);
+test('parseArgs reads --base, --lcov, --coverage and --json', () => {
+  const a = parseArgs(['--base', 'abc123', '--lcov=out/lcov.info', '--coverage', 'coverage.xml', '--json']);
   assert.equal(a.base, 'abc123');
-  assert.equal(a.lcov, 'out/lcov.info');
+  assert.deepEqual(a.coverage, ['out/lcov.info', 'coverage.xml']);
   assert.equal(a.json, true);
+  assert.deepEqual(parseArgs(['--coverage=a.xml', '--lcov', 'b.info']).coverage, ['a.xml', 'b.info']);
 });
 
 test('runDiffCoverageGate reads the diff from git when no diffText is given', () => {
@@ -210,4 +211,197 @@ test('evaluateDiffCoverage only gates files under include prefixes when set', ()
   });
   assert.equal(r.passed, true);
   assert.deepEqual(r.untestedFiles, []);
+});
+
+const childProcessForTests = require('node:child_process');
+
+function coberturaFor(source, file, hits) {
+  const lines = Object.entries(hits)
+    .map(([line, h]) => `<line number="${line}" hits="${h}"/>`)
+    .join('');
+  return `<?xml version="1.0" ?>\n<coverage version="7.15.4"><sources><source>${source}</source></sources><packages><package name="p"><classes><class name="m" filename="${file}"><methods/><lines>${lines}</lines></class></classes></package></packages></coverage>\n`;
+}
+
+function projectWith(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-dcg-fmt-'));
+  for (const [file, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), content);
+  }
+  return dir;
+}
+
+test('runDiffCoverageGate soma lcov.info e coverage.xml num projeto misto JS + Python', () => {
+  const dir = projectWith({
+    'coverage/lcov.info': lcovFor('web/app.js', { 1: 1 }),
+    'coverage/coverage.xml': coberturaFor('/home/runner/work/r/r/api/src', 'pkg/mod.py', { 1: 1, 2: 1 }),
+  });
+  const diff = [
+    diffFor('web/app.js', ['const a = 1;']),
+    diffFor('api/src/pkg/mod.py', ['import os', 'x = 1']),
+    diffFor('api/tests/test_mod.py', ['def test_x():', '    assert True']),
+  ].join('\n');
+  const r = runDiffCoverageGate({ root: dir, config: ENABLED, diffText: diff });
+  assert.equal(r.status, 'passed');
+  assert.equal(r.totalLines, 3);
+  assert.deepEqual(r.untestedFiles, []);
+  assert.deepEqual(
+    r.coverageFiles.map((f) => path.relative(dir, f).replace(/\\/g, '/')),
+    ['coverage/lcov.info', 'coverage/coverage.xml'],
+  );
+});
+
+test('runDiffCoverageGate acha coverage.xml na raiz e cobertura-coverage.xml sozinho', () => {
+  for (const file of ['coverage.xml', 'coverage/cobertura-coverage.xml']) {
+    const dir = projectWith({ [file]: coberturaFor('.', 'src/mod.py', { 1: 0 }) });
+    const r = runDiffCoverageGate({ root: dir, config: ENABLED, diffText: diffFor('src/mod.py', ['x = 1']) });
+    assert.equal(r.status, 'failed', file);
+    assert.deepEqual(r.uncovered, [{ file: 'src/mod.py', line: 1, status: 'uncovered' }]);
+  }
+});
+
+test('runDiffCoverageGate com --coverage explicito le so o arquivo pedido', () => {
+  const dir = projectWith({
+    'coverage/lcov.info': lcovFor('src/mod.py', { 1: 0 }),
+    'out/cov.xml': coberturaFor('.', 'src/mod.py', { 1: 5 }),
+  });
+  const r = runDiffCoverageGate({
+    root: dir,
+    config: ENABLED,
+    coverage: ['out/cov.xml'],
+    diffText: diffFor('src/mod.py', ['x = 1']),
+  });
+  assert.equal(r.status, 'passed');
+  const missing = runDiffCoverageGate({
+    root: dir,
+    config: ENABLED,
+    coverage: ['nao/existe.xml'],
+    diffText: '',
+  });
+  assert.equal(missing.status, 'error');
+  assert.match(missing.reason, /existe\.xml/);
+});
+
+test('runDiffCoverageGate so com lcov.info mantem o resultado de antes', () => {
+  const dir = projectWith({ 'coverage/lcov.info': lcovFor('scripts/a.cjs', { 1: 1, 2: 0 }) });
+  const diff = diffFor('scripts/a.cjs', ['const x = 1;', 'const y = 2;']);
+  const viaFile = runDiffCoverageGate({ root: dir, config: ENABLED, diffText: diff });
+  const viaText = runDiffCoverageGate({
+    config: ENABLED,
+    diffText: diff,
+    lcovText: lcovFor('scripts/a.cjs', { 1: 1, 2: 0 }),
+  });
+  const viaLcovOption = runDiffCoverageGate({
+    root: dir,
+    config: ENABLED,
+    lcov: 'coverage/lcov.info',
+    diffText: diff,
+  });
+  for (const r of [viaFile, viaText, viaLcovOption]) {
+    assert.equal(r.status, 'failed');
+    assert.equal(r.pct, 50);
+    assert.deepEqual(r.uncovered, [{ file: 'scripts/a.cjs', line: 2, status: 'uncovered' }]);
+  }
+});
+
+test('formato de cobertura desconhecido gera erro claro e sai com codigo 2', () => {
+  const dir = projectWith({
+    '.quality-gate/policy.json': JSON.stringify({ ci: { diffCoverage: { enabled: true } } }),
+    'coverage/coverage.json': '{"files": {}}',
+  });
+  const r = runDiffCoverageGate({
+    root: dir,
+    config: ENABLED,
+    coverage: ['coverage/coverage.json'],
+    diffText: '',
+  });
+  assert.equal(r.status, 'error');
+  assert.equal(r.code, 2);
+  assert.match(formatReport(r), /formato de cobertura desconhecido .*coverage\.json/);
+
+  const run = childProcessForTests.spawnSync(
+    process.execPath,
+    [
+      path.join(__dirname, 'diff-coverage-gate.cjs'),
+      '--root',
+      dir,
+      '--base',
+      'HEAD',
+      '--coverage',
+      'coverage/coverage.json',
+    ],
+    { encoding: 'utf8', cwd: dir },
+  );
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stdout, /formato de cobertura desconhecido/);
+});
+
+test('JSON traz os relatórios lidos com o formato e o resultado por linguagem; o texto mostra os dois', () => {
+  const dir = projectWith({
+    'coverage/lcov.info': lcovFor('web/app.js', { 1: 1, 2: 0 }),
+    'coverage/coverage.xml': coberturaFor('.', 'api/mod.py', { 1: 1 }),
+  });
+  const diff = [diffFor('web/app.js', ['a()', 'b()']), diffFor('api/mod.py', ['x = 1'])].join('\n');
+  const r = runDiffCoverageGate({ root: dir, config: ENABLED, diffText: diff });
+  assert.deepEqual(r.coverageReports, [
+    { file: 'coverage/lcov.info', format: 'lcov' },
+    { file: 'coverage/coverage.xml', format: 'cobertura' },
+  ]);
+  assert.deepEqual(r.byLanguage, {
+    js: { totalLines: 2, coveredLines: 1, pct: 50 },
+    python: { totalLines: 1, coveredLines: 1, pct: 100 },
+  });
+  const text = formatReport(r);
+  assert.match(text, /Relatórios: coverage\/lcov\.info \(LCOV\), coverage\/coverage\.xml \(Cobertura\)/);
+  assert.match(text, /Por linguagem: JS\/TS 50% \(1\/2\) · Python 100% \(1\/1\)/);
+});
+
+test('byLanguage ignora arquivo só com linhas em branco e conta arquivo sem registro de cobertura', () => {
+  const diff = [diffFor('src/a.py', ['', '  ']), diffFor('src/b.js', ['x()'])].join('\n');
+  const r = evaluateDiffCoverage({ diffText: diff, coverageMap: new Map() });
+  assert.deepEqual(r.byLanguage, { js: { totalLines: 1, coveredLines: 0, pct: 0 } });
+});
+
+test('main --report grava o mesmo JSON do --json no arquivo pedido', (t) => {
+  const dir = projectWith({
+    '.quality-gate/policy.json': JSON.stringify({ ci: { diffCoverage: { enabled: false } } }),
+  });
+  const out = path.join(dir, '.quality-gate', 'reports', 'diff-coverage.json');
+  const logs = [];
+  t.mock.method(console, 'log', (line) => logs.push(line));
+  main(['--root', dir, '--report', out]);
+  process.exitCode = 0;
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).status, 'skipped');
+  assert.match(logs.join('\n'), /SKIPPED/);
+  assert.equal(parseArgs(['--report', 'x.json']).report, 'x.json');
+});
+
+test('arquivo gerado (marcador nas primeiras linhas) fica fora do diff coverage', (t) => {
+  const { isGeneratedFile } = require('./lib/diff-coverage.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-gerado-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bundle = path.join(dir, 'bundle.mjs');
+  const normal = path.join(dir, 'app.js');
+  fs.writeFileSync(bundle, '// GERADO por build.mjs -- NAO EDITE A MAO.\nconst x = 1;\n');
+  fs.writeFileSync(normal, 'const x = 1;\n'.repeat(10) + '// GERADO mais abaixo não conta\n');
+  assert.equal(isGeneratedFile(bundle), true);
+  assert.equal(isGeneratedFile(normal), false);
+  assert.equal(isGeneratedFile(path.join(dir, 'nao-existe.js')), false);
+
+  const diffText = [
+    '+++ b/bundle.mjs',
+    '@@ -0,0 +1,1 @@',
+    '+const x = 1;',
+    '+++ b/app.js',
+    '@@ -0,0 +1,1 @@',
+    '+const y = 2;',
+  ].join('\n');
+  const coverageMap = new Map([['app.js', new Map([[1, 1]])]]);
+  const result = evaluateDiffCoverage({
+    diffText,
+    coverageMap,
+    isGenerated: (file) => file === 'bundle.mjs',
+  });
+  assert.equal(result.totalLines, 1);
+  assert.equal(result.passed, true);
 });

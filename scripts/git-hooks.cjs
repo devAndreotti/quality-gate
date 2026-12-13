@@ -13,7 +13,7 @@ const DEFAULT_HOOK = 'pre-push';
 // O git diz onde lê os hooks: respeita core.hooksPath e, num worktree, aponta para os hooks
 // compartilhados (o git ignora <gitdir>/worktrees/<nome>/hooks). Sem git, cai na leitura do .git.
 function gitHooksPath(root) {
-  const proc = spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: root, encoding: 'utf8' });
+  const proc = spawnSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: root, encoding: 'utf8' }); // NOSONAR git do PATH, como no resto do gate
   if (proc.status !== 0 || !proc.stdout.trim()) return null;
   return path.resolve(root, proc.stdout.trim());
 }
@@ -38,6 +38,9 @@ function renderPrePushHook() {
     '# Quality Gate pre-push hook: impede push que quebre os checks locais.',
     '',
     'echo "🔍 Quality Gate pre-push: validando projeto..."',
+    '',
+    '# O git exporta GIT_DIR e afins para o hook; herdadas, fazem os testes do projeto mexerem no repo real.',
+    'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX',
     '',
     'if [ -f "scripts/local-validate.cjs" ]; then',
     '  node scripts/local-validate.cjs --profile=pr',

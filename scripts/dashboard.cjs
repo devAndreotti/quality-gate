@@ -30,6 +30,7 @@ const {
   uiWidth,
 } = require('./lib/console-ui.cjs');
 const { collectQueue, queueMessage } = require('./lib/queue-alert.cjs');
+const { TOOL_REPORTS, toolReportPath } = require('./lib/sarif.cjs');
 
 const REFRESH_MS = 5000;
 
@@ -116,7 +117,152 @@ function collectLocal(root) {
     snapshot = readJSON(snapshotPath);
     snapshotAge = fs.statSync(snapshotPath).mtime;
   }
-  return { ratchet, snapshot, snapshotAge };
+  const tools = {};
+  for (const key of Object.keys(TOOL_REPORTS)) tools[key] = readJSON(toolReportPath(root, key));
+  return { ratchet, snapshot, snapshotAge, tools };
+}
+
+// ── Ferramentas (último --report de qg diff, newcode, secrets e rules) ─────────────
+// Um resumo só, usado pelo texto, pelo TUI em Ink e pelo HTML:
+// { key, title, tone: ok|fail|warn|other, value, caption, details: [{ tone, text }] }.
+
+const COVERAGE_FORMATS = { lcov: 'LCOV', cobertura: 'Cobertura' };
+const LANGUAGES = { js: 'JS/TS', python: 'Python' };
+const VERIFY_STATES = ['ativo', 'inativo', 'não verificado'];
+
+function missing(base, command) {
+  return { ...base, tone: 'other', value: '—', caption: `rode qg ${command}` };
+}
+
+// skipped e error têm o mesmo formato nas ferramentas ({ status, reason | error }).
+function skippedOrError(base, report) {
+  if (report.status === 'skipped')
+    return { ...base, tone: 'other', value: 'SKIPPED', caption: report.reason };
+  if (report.status === 'error')
+    return { ...base, tone: 'fail', value: 'erro', caption: report.reason || report.error || '' };
+  return null;
+}
+
+function coverageFileText(entry) {
+  return entry.format ? `${entry.file} (${COVERAGE_FORMATS[entry.format] || entry.format})` : entry.file;
+}
+
+function diffSummary(report) {
+  const base = { key: 'diff', title: 'Cobertura do diff', details: [] };
+  if (!report) return missing(base, 'diff');
+  const early = skippedOrError(base, report);
+  if (early) return early;
+  const files = report.coverageReports || (report.coverageFiles || []).map((file) => ({ file }));
+  const details = [];
+  if (files.length)
+    details.push({ tone: 'other', text: `relatórios: ${files.map(coverageFileText).join(', ')}` });
+  for (const [lang, stats] of Object.entries(report.byLanguage || {})) {
+    details.push({
+      tone: stats.pct >= report.minDiffCoverage ? 'ok' : 'fail',
+      text: `${LANGUAGES[lang] || lang} ${stats.pct}% (${stats.coveredLines}/${stats.totalLines})`,
+    });
+  }
+  return {
+    ...base,
+    tone: { passed: 'ok', failed: 'fail', advisory: 'warn' }[report.status] || 'other',
+    value: `${report.pct}%`,
+    caption: `${report.coveredLines}/${report.totalLines} linhas novas · mínimo ${report.minDiffCoverage}%`,
+    details,
+  };
+}
+
+function newCodeTool(t, findings, tone) {
+  if (t.status === 'skipped') return { tone: 'warn', text: `${t.tool}: pulado — ${t.reason}` };
+  if ('results' in t) return { tone: 'other', text: `${t.tool}: ${t.results} resultado(s) lido(s)` };
+  const own = findings.filter((f) => f.tool === t.tool).length;
+  return { tone: own ? tone : 'ok', text: `${t.tool}: ${own} achado(s) em ${t.files} arquivo(s)` };
+}
+
+function newCodeSummary(report) {
+  const base = { key: 'newcode', title: 'Código novo', details: [] };
+  if (!report) return missing(base, 'newcode');
+  const findings = report.findings || [];
+  const block = report.mode === 'block' || Boolean(report.strict);
+  let tone = 'ok';
+  if (findings.length) tone = block ? 'fail' : 'warn';
+  const details = (report.tools || []).map((t) => newCodeTool(t, findings, tone));
+  if (!details.length) details.push({ tone: 'other', text: 'nada a analisar (sem JS/TS/Python alterado)' });
+  return {
+    ...base,
+    tone,
+    value: String(findings.length),
+    caption: `achados nas linhas novas · ${block ? 'block' : 'advisory'}`,
+    details,
+  };
+}
+
+// --verify só aparece se foi usado; credencial ativa vira linha crítica com "revogue agora".
+function verificationDetails(report) {
+  const verification = report.verification;
+  if (!verification) return [];
+  const counts = VERIFY_STATES.map((state) => `${verification[state] || 0} ${state}`).join(' · ');
+  const details = [{ tone: verification.ativo ? 'fail' : 'ok', text: `--verify: ${counts}` }];
+  for (const f of (report.findings || []).filter((item) => item.verification === 'ativo')) {
+    details.push({
+      tone: 'fail',
+      text: `ATIVO: ${f.name} em ${f.relFile || f.file}:${f.line} — revogue agora`,
+    });
+  }
+  return details;
+}
+
+function secretsSummary(report) {
+  const base = { key: 'secrets', title: 'Segredos', details: [] };
+  if (!report) return missing(base, 'secrets');
+  const early = skippedOrError(base, report);
+  if (early) return early;
+  const rules = report.rulesCount ? ` · ${report.rulesCount} regras` : '';
+  if (report.status === 'baseline-updated')
+    return { ...base, tone: 'ok', value: 'baseline', caption: `${report.baselineCount} aceito(s)${rules}` };
+  const count = report.findingsCount ?? 0;
+  let tone = 'ok';
+  if (count) tone = 'fail';
+  else if (report.warningsCount) tone = 'warn';
+  const details = [];
+  if (report.rulesCount) details.push({ tone: 'other', text: `${report.rulesCount} regras ativas` });
+  if (report.warningsCount)
+    details.push({ tone: 'warn', text: `${report.warningsCount} aviso(s) de entropia/base64` });
+  if (report.baselineAcceptedCount)
+    details.push({ tone: 'other', text: `${report.baselineAcceptedCount} aceito(s) pelo baseline` });
+  details.push(...verificationDetails(report));
+  return { ...base, tone, value: String(count), caption: `achado(s) · ${report.mode}${rules}`, details };
+}
+
+function rulesSummary(report) {
+  const base = { key: 'rules', title: 'Regras de PR', details: [] };
+  if (!report) return missing(base, 'rules');
+  const early = skippedOrError(base, report);
+  if (early) return early;
+  const results = report.results || [];
+  const violated = results.filter((r) => r.status === 'violated');
+  const fails = violated.filter((r) => r.level === 'fail').length;
+  const skipped = results.filter((r) => r.status === 'skipped').length;
+  const details = violated.map((r) => ({
+    tone: r.level === 'fail' ? 'fail' : 'warn',
+    text: `${r.level.toUpperCase()} ${r.id}: ${r.message}${r.detail ? ` (${r.detail})` : ''}`,
+  }));
+  for (const warning of report.warnings || []) details.push({ tone: 'warn', text: warning });
+  return {
+    ...base,
+    tone: { passed: 'ok', warned: 'warn', failed: 'fail' }[report.status] || 'other',
+    value: `${violated.length}/${results.length}`,
+    caption: `violadas · ${fails} fail · ${violated.length - fails} warn · ${skipped} puladas`,
+    details,
+  };
+}
+
+function toolSummaries(tools = {}) {
+  return [
+    diffSummary(tools.diff),
+    newCodeSummary(tools.newcode),
+    secretsSummary(tools.secrets),
+    rulesSummary(tools.rules),
+  ];
 }
 
 function collectState(root) {
@@ -216,6 +362,36 @@ function queueLines(c, queue) {
   return [`   ${c.yellow('⏸')} ${queue.workflow} · ${queue.branch}  ${c.yellow(queueMessage(queue))}`];
 }
 
+const TONE_MARKS = { ok: ['green', '✔'], fail: ['red', '✖'], warn: ['yellow', '▲'], other: ['gray', '○'] };
+
+// Uma linha por ferramenta (marca, nome, valor, legenda) e os detalhes recuados embaixo.
+function toolsLines(c, tools, width) {
+  const summaries = toolSummaries(tools);
+  const failing = summaries.some((s) => s.tone === 'fail');
+  const lines = [heading(c, failing ? 'red' : 'cyan', 'Ferramentas', '', width)];
+  for (const s of summaries) {
+    const [color, mark] = TONE_MARKS[s.tone];
+    const caption = c.gray(truncate(s.caption, Math.max(10, width - 32)));
+    lines.push(
+      `   ${c[color](mark)} ${padEnd(c.white(s.title), 18)} ${padEnd(c.bold(c[color](s.value)), 8)} ${caption}`,
+    );
+    for (const d of s.details) {
+      const paint = d.tone === 'fail' || d.tone === 'warn' ? c[TONE_MARKS[d.tone][0]] : c.gray;
+      lines.push(`       ${paint(truncate(d.text, Math.max(10, width - 6)))}`);
+    }
+  }
+  return lines;
+}
+
+// "ferramentas 3/4" (ok sobre as que têm relatório), vermelho se alguma falhou; '' sem relatório.
+function toolsTally(c, tools) {
+  const ran = toolSummaries(tools).filter((s) => s.value !== '—');
+  if (!ran.length) return '';
+  const ok = ran.filter((s) => s.tone === 'ok' || s.value === 'SKIPPED').length;
+  const paint = ran.some((s) => s.tone === 'fail') ? c.red : ok === ran.length ? c.green : c.yellow;
+  return `${c.gray('ferramentas')} ${paint(`${ok}/${ran.length}`)}`;
+}
+
 const MERGE = {
   ready: ['green', 'pronto para merge'],
   ready_with_advisory: ['yellow', 'pronto, com avisos'],
@@ -258,6 +434,8 @@ function summaryLine(c, state) {
     const [color, label] = MERGE[state.snapshot.merge?.status] || ['red', 'bloqueado'];
     parts.push(`${c.gray('PR')} ${c.white(`#${state.snapshot.pr?.number ?? '?'}`)} ${c[color](label)}`);
   }
+  const tally = toolsTally(c, state.tools);
+  if (tally) parts.push(tally);
   return parts.join(c.gray('  ·  '));
 }
 
@@ -291,6 +469,8 @@ function render(root, state, c = palette(false), width = 60) {
     ...queueLines(c, state.queue),
     '',
     ...snapshotLines(c, state.snapshot, state.snapshotAge, width),
+    '',
+    ...toolsLines(c, state.tools, width),
     '',
     ` ${c.gray('─'.repeat(width + 2))}`,
     `${hotkeys(c, keys, width, 4)}${c.gray(`   atualiza a cada ${REFRESH_MS / 1000} s`)}`,
@@ -376,4 +556,6 @@ module.exports = {
   render,
   formatAge,
   summarizeChecks,
+  toolSummaries,
+  toolsTally,
 };

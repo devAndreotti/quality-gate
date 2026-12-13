@@ -3,6 +3,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { NODE_COMMANDS, detectPackageManager } = require('./lib/package-manager.cjs');
+const { toolReportPath } = require('./lib/sarif.cjs');
 
 function parseArgs(argv) {
   const args = {
@@ -251,7 +252,13 @@ function buildValidationPlan(options = {}) {
     commands.push(step('node:audit', tool.audit, 'audit'));
   }
 
-  const secretArgs = ['--all', ...secretScanIgnore(projectRoot).flatMap((pattern) => ['--ignore', pattern])];
+  // --report: o painel (qg dashboard/html) lê o último resultado de segredos e regras de PR.
+  const secretArgs = [
+    '--all',
+    ...secretScanIgnore(projectRoot).flatMap((pattern) => ['--ignore', pattern]),
+    '--report',
+    displayPath(path.relative(projectRoot, toolReportPath(projectRoot, 'secrets'))),
+  ];
   commands.push(
     command('secret-scan', projectRoot, `node scripts/secret-scan.cjs ${secretArgs.join(' ')}`, {
       artifact: path.join(reportsRoot, 'secret-scan.log'),
@@ -259,6 +266,23 @@ function buildValidationPlan(options = {}) {
       args: [path.join(scriptsRoot, 'secret-scan.cjs'), ...secretArgs],
       requiresFile: path.join(scriptsRoot, 'secret-scan.cjs'),
     }),
+  );
+  if (profile === 'pr') {
+    // Barato: sem policy.ci.prRules sai 0 com SKIPPED, sem git diff nem gh.
+    const rulesArgs = [
+      '--report',
+      displayPath(path.relative(projectRoot, toolReportPath(projectRoot, 'rules'))),
+    ];
+    commands.push(
+      command('pr-rules', projectRoot, `node scripts/pr-rules.cjs ${rulesArgs.join(' ')}`, {
+        artifact: path.join(reportsRoot, 'pr-rules.log'),
+        file: process.execPath,
+        args: [path.join(scriptsRoot, 'pr-rules.cjs'), ...rulesArgs],
+        requiresFile: path.join(scriptsRoot, 'pr-rules.cjs'),
+      }),
+    );
+  }
+  commands.push(
     // Repo de empresa não recebe o qg-init: sem baseline/cobertura nem os
     // arquivos do Quality Gate, ratchet e doctor só informam, não reprovam.
     command('quality-gate-check', projectRoot, 'node scripts/quality-gate.js check', {
@@ -339,6 +363,7 @@ function defaultExecutor(step) {
   const invocation = buildSpawnInvocation(step);
   const result = childProcess.spawnSync(invocation.file, invocation.args, {
     cwd: step.cwd,
+    env: stepEnv(),
     shell: false,
     encoding: 'utf8',
     maxBuffer: 30 * 1024 * 1024,
@@ -518,10 +543,25 @@ function buildStagedPlan(root, files, resolveBin = (name) => resolveToolBin(root
   return steps;
 }
 
+// Dentro de um hook o git exporta GIT_DIR, GIT_INDEX_FILE e afins. Herdadas, elas fazem
+// qualquer `git` dos passos (testes que criam repositórios temporários, por exemplo)
+// operar no repositório real: já gerou commits, config e hooks de fixture no repo do gate.
+// Os passos rodam com cwd na raiz do projeto, então o git descobre o repo sozinho.
+const HOOK_GIT_ENV =
+  /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|PREFIX)$/;
+
+function stepEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !HOOK_GIT_ENV.test(key)));
+}
+
 function runStepAsync(step) {
   const invocation = buildSpawnInvocation(step);
   return new Promise((resolve) => {
-    const child = childProcess.spawn(invocation.file, invocation.args, { cwd: step.cwd, shell: false });
+    const child = childProcess.spawn(invocation.file, invocation.args, {
+      cwd: step.cwd,
+      env: stepEnv(),
+      shell: false,
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => (stdout += chunk));
@@ -625,6 +665,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  stepEnv,
   buildFixPlan,
   runAutoFix,
   buildSpawnInvocation,

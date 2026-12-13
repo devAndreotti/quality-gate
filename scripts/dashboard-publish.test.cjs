@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const { publishDashboard, scrubPaths } = require('./dashboard-publish.cjs');
+const { buildHtml, publishDashboard, renderTools, scrubPaths } = require('./dashboard-publish.cjs');
 
 const SCRIPT = path.join(__dirname, 'dashboard-publish.cjs');
 
@@ -135,4 +135,59 @@ test('renderChecks adds a chip for a run stuck in the queue, linking to the run'
   );
   assert.match(renderChecks({ error: 'gh indisponível' }, 'main', queue), /na fila há 1 h/);
   assert.doesNotMatch(renderChecks({ sha: 'a', checks: [], counts: {} }, 'main'), /na fila/);
+});
+
+test('renderTools: um cartão por ferramenta, cor pelo resultado, detalhes escapados e sem caminho absoluto', () => {
+  const html = renderTools(
+    {
+      diff: {
+        status: 'passed',
+        pct: 95,
+        coveredLines: 19,
+        totalLines: 20,
+        minDiffCoverage: 90,
+        coverageReports: [{ file: 'coverage.xml', format: 'cobertura' }],
+        byLanguage: { python: { totalLines: 20, coveredLines: 19, pct: 95 } },
+      },
+      newcode: {
+        mode: 'advisory',
+        findings: [{ tool: 'eslint' }],
+        tools: [{ tool: 'ruff', files: 1, status: 'skipped', reason: 'ruff <não> instalado' }],
+      },
+      secrets: {
+        status: 'failed',
+        mode: 'all',
+        findingsCount: 1,
+        rulesCount: 73,
+        findings: [{ name: 'GitHub token', relFile: 'a.js', line: 1, verification: 'ativo' }],
+        verification: { ativo: 1, inativo: 0, 'não verificado': 0 },
+      },
+      rules: { status: 'error', reason: 'git diff falhou em /home/x/repo' },
+    },
+    '/repo',
+  );
+  assert.equal((html.match(/<div class="card /g) || []).length, 4);
+  assert.match(
+    html,
+    /<div class="card ok"><div class="card-title">Cobertura do diff<\/div><div class="card-value">95%/,
+  );
+  assert.match(html, /coverage\.xml \(Cobertura\)/);
+  assert.match(html, /<li class="ok">Python 95% \(19\/20\)<\/li>/);
+  assert.match(html, /<div class="card running"><div class="card-title">Código novo/);
+  assert.match(html, /<li class="warn">ruff: pulado — ruff &lt;não&gt; instalado<\/li>/);
+  assert.match(html, /<li class="fail">--verify: 1 ativo · 0 inativo · 0 não verificado<\/li>/);
+  assert.match(html, /<li class="fail">ATIVO: GitHub token em a\.js:1 — revogue agora<\/li>/);
+  assert.match(html, /73 regras/);
+  assert.match(
+    html,
+    /<div class="card fail"><div class="card-title">Regras de PR<\/div><div class="card-value">erro/,
+  );
+  assert.doesNotMatch(html, /\/home\/x/);
+  assert.match(renderTools({}, '/repo'), /rode qg rules/);
+});
+
+test('buildHtml traz a seção de ferramentas', () => {
+  const html = buildHtml({ branch: 'b', tokenEnv: 'nao', now: new Date(0), tools: {} }, '/repo');
+  assert.match(html, /<h2>Ferramentas · último relatório<\/h2>/);
+  assert.match(html, /class="cards tools"/);
 });

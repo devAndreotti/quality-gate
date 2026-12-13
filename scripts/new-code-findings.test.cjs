@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -11,7 +13,9 @@ const {
   readNewCodeMode,
   runCli,
   runEslint,
-  selectJsFiles,
+  runRuff,
+  selectFiles,
+  toRepoPath,
   UsageError,
 } = require('./new-code-findings.cjs');
 
@@ -53,8 +57,8 @@ function fakeSpawn(handler) {
 
 const ok = (stdout = '', stderr = '') => ({ status: 0, stdout, stderr });
 
-test('selectJsFiles keeps JS/CJS/MJS and drops other files and excluded folders', () => {
-  const picked = selectJsFiles([
+test('selectFiles sends JS/TS to eslint, .py to ruff, and drops other files and excluded folders', () => {
+  const picked = selectFiles([
     'scripts/a.cjs',
     'scripts/b.js',
     'scripts/c.mjs',
@@ -63,8 +67,16 @@ test('selectJsFiles keeps JS/CJS/MJS and drops other files and excluded folders'
     'node_modules/x/index.js',
     'coverage/lcov-report/sorter.js',
     '.semgrep/rules/sample.js',
+    'src/e.tsx',
+    'src/f.jsx',
+    'tool/g.py',
+    'node_modules/x/h.py',
+    'docs/i.pyc',
   ]);
-  assert.deepEqual(picked, ['scripts/a.cjs', 'scripts/b.js', 'scripts/c.mjs']);
+  assert.deepEqual(picked, {
+    eslint: ['scripts/a.cjs', 'scripts/b.js', 'scripts/c.mjs', 'scripts/d.ts', 'src/e.tsx', 'src/f.jsx'],
+    python: ['tool/g.py'],
+  });
 });
 
 test('filterFindingsToAddedLines reports a finding on an added line', () => {
@@ -72,6 +84,7 @@ test('filterFindingsToAddedLines reports a finding on an added line', () => {
   const r = filterFindingsToAddedLines([eslintResult('scripts/a.cjs', [msg(5)])], added, { root: FAKE_ROOT });
   assert.deepEqual(r.findings, [
     {
+      tool: 'eslint',
       file: 'scripts/a.cjs',
       line: 5,
       column: 3,
@@ -148,12 +161,14 @@ test('filterFindingsToAddedLines works with the parseAddedLines output', () => {
 });
 
 test('parseArgs reads defaults and every supported flag', () => {
-  assert.deepEqual(parseArgs([]), { base: 'origin/main', json: false, strict: false });
+  assert.deepEqual(parseArgs([]), { base: 'origin/main', json: false, strict: false, sarif: [] });
   assert.deepEqual(parseArgs(['--base', 'abc', '--json', '--strict']), {
     base: 'abc',
     json: true,
     strict: true,
+    sarif: [],
   });
+  assert.deepEqual(parseArgs(['--sarif', 'a.sarif', '--sarif=b/c.sarif']).sarif, ['a.sarif', 'b/c.sarif']);
   assert.equal(parseArgs(['--base=feature']).base, 'feature');
 });
 
@@ -162,6 +177,9 @@ test('parseArgs rejects a missing or empty base and unknown flags with UsageErro
   assert.throws(() => parseArgs(['--base', '--json']), UsageError);
   assert.throws(() => parseArgs(['--base=']), UsageError);
   assert.throws(() => parseArgs(['--what']), UsageError);
+  assert.throws(() => parseArgs(['--sarif']), UsageError);
+  assert.throws(() => parseArgs(['--sarif', '--json']), UsageError);
+  assert.throws(() => parseArgs(['--sarif=']), UsageError);
 });
 
 test('runEslint returns the parsed results when eslint exits 0 or 1', () => {
@@ -272,7 +290,7 @@ test('runCli exits 0 in advisory mode with new findings and lists them', () => {
   assert.equal(code, 0);
   assert.deepEqual(err, []);
   assert.match(out[0], /Achados novos \(linhas adicionadas contra origin\/main\): 1/);
-  assert.match(out[0], /scripts\/a\.cjs:7:3 \[no-unused-vars\]/);
+  assert.match(out[0], /scripts\/a\.cjs:7:3 \[eslint\/no-unused-vars\]/);
   assert.match(out[0], /Achados antigos ignorados \(fora das linhas novas\): 1/);
   assert.match(out[0], /Modo advisory/);
 });
@@ -367,7 +385,7 @@ test('runCli runs against the real git repo with no changes and exits 0', () => 
   const out = [];
   const code = runCli(['--base', 'HEAD'], { root: ROOT, stdout: (t) => out.push(t), stderr: () => {} });
   assert.equal(code, 0);
-  assert.match(out[0], /Nenhum arquivo JS\/CJS\/MJS alterado/);
+  assert.match(out[0], /Nenhum arquivo JS\/TS\/Python alterado e nenhum --sarif/);
 });
 
 function policyReader(policy) {
@@ -468,4 +486,354 @@ test('runCli exits 2 when the policy has an invalid newCodeFindings', () => {
   });
   assert.equal(code, 2);
   assert.match(err[0], /ci\.newCodeFindings/);
+});
+
+// --- G2: TypeScript, ruff e SARIF (spec 008) ---
+
+// Espaço de arquivos falso: readFile e exists leem deste objeto (chave = caminho com "/").
+function fakeFs(files) {
+  const norm = (p) => String(p).replace(/\\/g, '/');
+  return {
+    readFile: (p) => {
+      const key = norm(p);
+      if (key in files) return files[key];
+      throw Object.assign(new Error(`ENOENT: ${key}`), { code: 'ENOENT' });
+    },
+    exists: (p) => norm(p) in files,
+  };
+}
+
+const RUFF_JSON = JSON.stringify([
+  {
+    code: 'F401',
+    message: 'os imported but unused',
+    filename: `${FAKE_ROOT}/tool/app.py`,
+    location: { row: 3, column: 8 },
+  },
+  {
+    code: 'E501',
+    message: 'Line too long',
+    filename: `${FAKE_ROOT}/tool/app.py`,
+    location: { row: 40, column: 89 },
+  },
+  {
+    code: null,
+    message: 'SyntaxError: invalid syntax',
+    filename: 'tool/app.py',
+    location: { row: 4, column: 1 },
+  },
+]);
+
+function sarifLog(name, results) {
+  return JSON.stringify({
+    version: '2.1.0',
+    runs: [
+      {
+        tool: { driver: { name } },
+        results: results.map(([uri, line, ruleId]) => ({
+          ruleId,
+          message: { text: `${ruleId} em ${line}` },
+          locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: line } } }],
+        })),
+      },
+    ],
+  });
+}
+
+test('toRepoPath handles POSIX, Windows and relative paths against the repo root', () => {
+  assert.equal(toRepoPath('/repo/src/a.ts', '/repo'), 'src/a.ts');
+  assert.equal(toRepoPath('C:\\repo\\src\\b.ts', 'C:\\repo'), 'src/b.ts');
+  assert.equal(toRepoPath('c:/Repo/src/b.ts', 'C:\\repo\\'), 'src/b.ts');
+  assert.equal(toRepoPath('./src/c.ts', '/repo'), 'src/c.ts');
+  assert.equal(toRepoPath('/repository/x.ts', '/repo'), '/repository/x.ts');
+});
+
+test('collectNewCodeFindings lints changed .ts/.tsx with eslint and keeps out-of-config files visible', () => {
+  const diff = [diffFor('src/a.ts', ['const a: number = 1;'], 2), diffFor('src/b.tsx', ['x'], 1)].join('\n');
+  const { spawn, calls } = fakeSpawn((command, args) => {
+    if (args.includes('--name-only')) return ok('src/a.ts\nsrc/b.tsx\n');
+    if (args.includes('--unified=0')) return ok(diff);
+    return {
+      status: 1,
+      stdout: JSON.stringify([
+        eslintResult('src/a.ts', [msg(2, '@typescript-eslint/no-explicit-any'), msg(9)]),
+        {
+          filePath: `${FAKE_ROOT}/src/b.tsx`,
+          messages: [{ ruleId: null, severity: 1, message: 'File ignored' }],
+        },
+      ]),
+      stderr: '',
+    };
+  });
+  const r = collectNewCodeFindings({ root: FAKE_ROOT, base: 'origin/main', spawn });
+  assert.deepEqual(calls[2].args.slice(-2), ['src/a.ts', 'src/b.tsx']);
+  assert.deepEqual(r.findings, [
+    {
+      tool: 'eslint',
+      file: 'src/a.ts',
+      line: 2,
+      column: 3,
+      ruleId: '@typescript-eslint/no-explicit-any',
+      message: 'problema na linha 2',
+    },
+  ]);
+  assert.equal(r.ignoredOld, 1);
+  assert.deepEqual(r.notAnalyzedFiles, ['src/b.tsx']);
+  assert.deepEqual(r.tools, [{ tool: 'eslint', files: 2, status: 'ok' }]);
+});
+
+test('collectNewCodeFindings runs the venv ruff on changed .py files and keeps only added lines', () => {
+  const diff = diffFor('tool/app.py', ['import os', 'def f(:'], 3);
+  const files = fakeFs({ '/repo/.venv/bin/ruff': '' });
+  const { spawn, calls } = fakeSpawn((command, args) => {
+    if (args.includes('--name-only')) return ok('tool/app.py\n');
+    if (args.includes('--unified=0')) return ok(diff);
+    return { status: 1, stdout: RUFF_JSON, stderr: '' };
+  });
+  const r = collectNewCodeFindings({ root: FAKE_ROOT, base: 'origin/main', spawn, ...files });
+  assert.equal(calls[2].command.replace(/\\/g, '/'), '/repo/.venv/bin/ruff');
+  assert.deepEqual(calls[2].args, [
+    'check',
+    '--output-format',
+    'json',
+    '--no-fix',
+    '--force-exclude',
+    'tool/app.py',
+  ]);
+  assert.deepEqual(
+    r.findings.map((f) => [f.tool, f.file, f.line, f.ruleId]),
+    [
+      ['ruff', 'tool/app.py', 3, 'F401'],
+      ['ruff', 'tool/app.py', 4, null],
+    ],
+  );
+  assert.equal(r.ignoredOld, 1);
+  assert.deepEqual(r.analyzedFiles, ['tool/app.py']);
+  assert.deepEqual(r.tools, [{ tool: 'ruff', files: 1, status: 'ok' }]);
+});
+
+test('runRuff with ruff in pyproject falls from a broken venv ruff to the PATH ruff, then skips', () => {
+  const files = fakeFs({
+    '/repo/pyproject.toml': '[tool.ruff]\nline-length = 100\n',
+    '/repo/venv/bin/ruff': '',
+  });
+  const { spawn, calls } = fakeSpawn(() => ({
+    error: Object.assign(new Error('spawn ruff ENOENT'), { code: 'ENOENT' }),
+  }));
+  const r = runRuff(spawn, FAKE_ROOT, ['a.py'], files);
+  assert.equal(r.status, 'skipped');
+  assert.match(r.reason, /não instalado/);
+  assert.deepEqual(
+    calls.map((c) => c.command.replace(/\\/g, '/')),
+    ['/repo/venv/bin/ruff', 'ruff'],
+  );
+});
+
+test('runRuff uses the PATH ruff when ruff.toml configures it (no uv run: it would create .venv)', () => {
+  const files = fakeFs({ '/repo/ruff.toml': '' });
+  const { spawn, calls } = fakeSpawn(() => ok('[]'));
+  assert.deepEqual(runRuff(spawn, FAKE_ROOT, ['a.py'], files), { status: 'ok', results: [] });
+  assert.deepEqual(
+    calls.map((c) => c.command),
+    ['ruff'],
+  );
+});
+
+test('runRuff without venv ruff nor ruff config skips without running anything', () => {
+  const files = fakeFs({ '/repo/pyproject.toml': '[project]\nname = "x"\n' });
+  const { spawn, calls } = fakeSpawn(() => ok('[]'));
+  const r = runRuff(spawn, FAKE_ROOT, ['a.py'], files);
+  assert.equal(r.status, 'skipped');
+  assert.match(r.reason, /ruff não encontrado/);
+  assert.equal(calls.length, 0);
+  assert.equal(runRuff(spawn, FAKE_ROOT, ['a.py'], fakeFs({})).status, 'skipped');
+});
+
+test('runRuff turns a real ruff error or a broken spawn into an exception', () => {
+  const files = fakeFs({ '/repo/.venv/Scripts/ruff.exe': '' });
+  const broken = fakeSpawn(() => ({ status: 2, stdout: '', stderr: 'ruff failed: invalid config\nmais' }));
+  assert.throws(
+    () => runRuff(broken.spawn, FAKE_ROOT, ['a.py'], files),
+    /ruff falhou \(exit 2\): ruff failed/,
+  );
+  const eacces = fakeSpawn(() => ({ error: Object.assign(new Error('EACCES'), { code: 'EACCES' }) }));
+  assert.throws(() => runRuff(eacces.spawn, FAKE_ROOT, ['a.py'], files), /não pôde rodar: EACCES/);
+  const notJson = fakeSpawn(() => ok('nope'));
+  assert.throws(() => runRuff(notJson.spawn, FAKE_ROOT, ['a.py'], files), /ruff não produziu JSON/);
+});
+
+test('runCli warns and exits 0 when .py changed and there is no ruff', () => {
+  const diff = diffFor('tool/app.py', ['x'], 1);
+  const { spawn } = fakeSpawn((command, args) => {
+    if (args.includes('--name-only')) return ok('tool/app.py\n');
+    if (args.includes('--unified=0')) return ok(diff);
+    throw new Error(`nao era esperado: ${command}`);
+  });
+  const out = [];
+  const code = runCli(['--strict'], { spawn, root: FAKE_ROOT, ...fakeFs({}), stdout: (t) => out.push(t) });
+  assert.equal(code, 0);
+  assert.match(out[0], /ruff: pulado \(1 arquivo\(s\)\) — ruff não encontrado/);
+  assert.match(out[0], /Achados novos .*: 0/);
+});
+
+test('runCli filters SARIF results of any tool to added lines and names the tool', () => {
+  const diff = [diffFor('src/a.go', ['x', 'y'], 10), diffFor('src/b.py', ['z'], 5)].join('\n');
+  const files = fakeFs({
+    '/repo/.quality-gate/policy.json': '{}',
+    '/repo/reports/semgrep.sarif': sarifLog('Semgrep OSS', [
+      ['src/b.py', 5, 'python.eval'],
+      ['src/b.py', 80, 'python.old'],
+    ]),
+    '/repo/reports/golangci.sarif': sarifLog('golangci-lint', [
+      ['src/a.go', 11, 'errcheck'],
+      ['src/untouched.go', 1, 'errcheck'],
+    ]),
+  });
+  const { spawn } = fakeSpawn((command, args) => {
+    if (args.includes('--name-only')) return ok('README.md\n');
+    if (args.includes('--unified=0')) return ok(diff);
+    throw new Error(`nao era esperado: ${command}`);
+  });
+  const out = [];
+  const code = runCli(['--sarif', 'reports/semgrep.sarif', '--sarif', 'reports/golangci.sarif', '--json'], {
+    spawn,
+    root: FAKE_ROOT,
+    ...files,
+    stdout: (t) => out.push(t),
+  });
+  assert.equal(code, 0);
+  const parsed = JSON.parse(out[0]);
+  assert.deepEqual(
+    parsed.findings.map((f) => [f.tool, f.file, f.line, f.ruleId]),
+    [
+      ['Semgrep OSS', 'src/b.py', 5, 'python.eval'],
+      ['golangci-lint', 'src/a.go', 11, 'errcheck'],
+    ],
+  );
+  assert.equal(parsed.ignoredOld, 2);
+  assert.deepEqual(parsed.tools, [
+    { tool: 'sarif:reports/semgrep.sarif', results: 2, status: 'ok' },
+    { tool: 'sarif:reports/golangci.sarif', results: 2, status: 'ok' },
+  ]);
+});
+
+test('runCli maps Windows SARIF uris (file:///C:/... and backslashes) to repo paths and blocks with --strict', () => {
+  const root = 'C:\\work\\repo';
+  const diff = diffFor('src/a.cs', ['x'], 7);
+  const files = fakeFs({
+    'C:/work/repo/codeql.sarif': JSON.stringify({
+      runs: [
+        {
+          tool: { driver: { name: 'CodeQL' } },
+          results: [
+            {
+              ruleId: 'cs/sql-injection',
+              message: { text: 'SQL montado com entrada' },
+              locations: [
+                {
+                  physicalLocation: {
+                    artifactLocation: { uri: 'file:///C:/work/repo/src/a.cs' },
+                    region: { startLine: 7 },
+                  },
+                },
+              ],
+            },
+            {
+              ruleId: 'cs/old',
+              message: { text: 'antigo' },
+              locations: [
+                { physicalLocation: { artifactLocation: { uri: 'src\\a.cs' }, region: { startLine: 1 } } },
+              ],
+            },
+            {
+              ruleId: 'cs/file-level',
+              message: { text: 'sem linha' },
+              locations: [{ physicalLocation: { artifactLocation: { uri: 'src/a.cs' } } }],
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  const { spawn } = fakeSpawn((command, args) => ok(args.includes('--unified=0') ? diff : ''));
+  const out = [];
+  const code = runCli(['--strict', '--sarif=codeql.sarif'], {
+    spawn,
+    root,
+    ...files,
+    stdout: (t) => out.push(t),
+  });
+  assert.equal(code, 1);
+  assert.match(out[0], /^ {2}src\/a\.cs:7 \[CodeQL\/cs\/sql-injection\] SQL montado com entrada$/m);
+  assert.match(out[0], /Achados antigos ignorados \(fora das linhas novas\): 2/);
+  assert.match(out[0], /sarif:codeql\.sarif: 3 result\(s\) lido\(s\)/);
+});
+
+test('runCli exits 2 when a --sarif file is missing, is not JSON or is not SARIF', () => {
+  const files = fakeFs({ '/repo/bad.sarif': '{nope', '/repo/empty.sarif': '{}' });
+  const spawn = fakeSpawn(() => ok('')).spawn;
+  /** @type {Array<[string, RegExp]>} */
+  const cases = [
+    ['missing.sarif', /--sarif missing\.sarif: não deu para ler \(ENOENT\)/],
+    ['bad.sarif', /--sarif bad\.sarif: .*JSON/],
+    ['empty.sarif', /--sarif empty\.sarif: SARIF sem "runs"/],
+  ];
+  for (const [file, pattern] of cases) {
+    const err = [];
+    const code = runCli(['--sarif', file], {
+      spawn,
+      root: FAKE_ROOT,
+      ...files,
+      stdout: () => {},
+      stderr: (t) => err.push(t),
+    });
+    assert.equal(code, 2, file);
+    assert.match(err[0], pattern);
+  }
+});
+
+test('runCli --report grava o JSON (com tools) relativo à raiz; --report sem valor é erro de uso', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-newcode-report-'));
+  const diff = diffFor('scripts/a.cjs', ['x'], 1);
+  const { spawn } = fakeSpawn((command, args) => {
+    if (args.includes('--name-only')) return ok('scripts/a.cjs\n');
+    if (args.includes('--unified=0')) return ok(diff);
+    const filePath = path.join(root, 'scripts/a.cjs');
+    return { status: 1, stdout: JSON.stringify([{ filePath, messages: [msg(1)] }]), stderr: '' };
+  });
+  const code = runCli(['--report', '.quality-gate/reports/new-code.json'], {
+    spawn,
+    root,
+    stdout: () => {},
+    stderr: () => {},
+  });
+  assert.equal(code, 0);
+  const saved = JSON.parse(fs.readFileSync(path.join(root, '.quality-gate/reports/new-code.json'), 'utf8'));
+  assert.equal(saved.mode, 'advisory');
+  assert.equal(saved.findings.length, 1);
+  assert.deepEqual(saved.tools, [{ tool: 'eslint', files: 1, status: 'ok' }]);
+  assert.throws(() => parseArgs(['--report']), /--report exige um valor/);
+});
+
+test('collectNewCodeFindings pula o eslint ausente (npx ENOENT) com aviso, como o ruff', () => {
+  const diff = diffFor('scripts/a.cjs', ['x'], 1);
+  const { spawn } = fakeSpawn((command, args) => {
+    if (args.includes('--name-only')) return ok('scripts/a.cjs\n');
+    if (args.includes('--unified=0')) return ok(diff);
+    return { error: new Error('spawn npx ENOENT') };
+  });
+  const r = collectNewCodeFindings({ root: FAKE_ROOT, base: 'origin/main', spawn, hasEslint: () => false });
+  assert.deepEqual(r.tools, [
+    {
+      tool: 'eslint',
+      files: 1,
+      status: 'skipped',
+      reason: 'eslint não instalado no projeto (npm i -D eslint)',
+    },
+  ]);
+  assert.deepEqual(r.analyzedFiles, []);
+  assert.throws(
+    () => collectNewCodeFindings({ root: FAKE_ROOT, base: 'origin/main', spawn, hasEslint: () => true }),
+    /npx não pôde rodar/,
+  );
 });

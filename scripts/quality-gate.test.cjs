@@ -474,3 +474,31 @@ test('check --sarif grava o SARIF do ratchet e mantém exit 1 na regressão', ()
   assert.equal(results.length, 1);
   assert.equal(results[0].ruleId, 'ratchet/coverage');
 });
+
+test('init lê coverage/lcov.info quando não há coverage-summary.json', () => {
+  const project = tempProject();
+  fs.mkdirSync(path.join(project, 'scripts'), { recursive: true });
+  fs.mkdirSync(path.join(project, 'coverage'), { recursive: true });
+  const lcov = [
+    'TN:',
+    'SF:src/a.js',
+    'FNF:1',
+    'FNH:1',
+    'BRF:2',
+    'BRH:1',
+    'DA:1,1',
+    'DA:2,1',
+    'DA:3,1',
+    'DA:4,0',
+    'LF:4',
+    'LH:3',
+    'end_of_record',
+  ];
+  fs.writeFileSync(path.join(project, 'coverage', 'lcov.info'), lcov.join('\n'));
+
+  const result = runQualityGate({ root: project, command: 'init', now: '2026-11-30T00:00:00.000Z' });
+  const baseline = JSON.parse(fs.readFileSync(path.join(project, 'scripts/baseline.json'), 'utf8'));
+  assert.equal(result.status, 'updated');
+  assert.equal(baseline.coverage.lines, 75);
+  assert.equal(baseline.coverage.branches, 50);
+});

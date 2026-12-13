@@ -280,3 +280,25 @@ test('defaultRunPackageManager really runs a command and returns its output', ()
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /^\d+\./);
 });
+
+test('checkTools resume regras de segredo, regras de PR e formatos de cobertura (sempre ok)', () => {
+  const { checkTools } = require('./doctor.cjs');
+  const { SECRET_PATTERNS } = require('./lib/secret-rules.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qg-doctor-tools-'));
+  const empty = checkTools(root, null);
+  assert.equal(empty.level, 'ok');
+  assert.equal(
+    empty.detail,
+    `segredos: ${SECRET_PATTERNS.length} regras · regras de PR: nenhuma em ci.prRules · cobertura: nenhum relatório ainda`,
+  );
+  fs.mkdirSync(path.join(root, 'coverage'));
+  fs.writeFileSync(path.join(root, 'coverage', 'lcov.info'), 'SF:a.js\nDA:1,1\nend_of_record\n');
+  fs.writeFileSync(path.join(root, 'coverage.xml'), '<?xml version="1.0"?><coverage></coverage>');
+  fs.writeFileSync(path.join(root, 'coverage', 'coverage.xml'), 'lixo');
+  const full = checkTools(root, { ci: { prRules: [{ id: 'a' }, { id: 'b' }] } });
+  assert.match(full.detail, /regras de PR: 2/);
+  assert.match(
+    full.detail,
+    /cobertura: coverage\/lcov\.info \(LCOV\), coverage\.xml \(Cobertura\), coverage\/coverage\.xml \(desconhecido\)/,
+  );
+});

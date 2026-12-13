@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const { collectState, render, formatAge } = require('./dashboard.cjs');
 
@@ -276,4 +276,186 @@ test('render warns about a run stuck in the queue, below the CI checks', () => {
 
 test('collectState has no queue alert without a GitHub remote', (t) => {
   assert.equal(collectState(makeTempRepo(t)).queue, null);
+});
+
+// Relatórios de exemplo das quatro ferramentas (formato do --report de cada uma).
+const SAMPLE_TOOLS = {
+  diff: {
+    status: 'failed',
+    pct: 80,
+    coveredLines: 8,
+    totalLines: 10,
+    minDiffCoverage: 90,
+    coverageReports: [
+      { file: 'coverage/lcov.info', format: 'lcov' },
+      { file: 'coverage.xml', format: 'cobertura' },
+    ],
+    byLanguage: {
+      js: { totalLines: 6, coveredLines: 6, pct: 100 },
+      python: { totalLines: 4, coveredLines: 2, pct: 50 },
+    },
+  },
+  newcode: {
+    mode: 'advisory',
+    findings: [{ tool: 'eslint', file: 'src/a.ts', line: 3 }],
+    tools: [
+      { tool: 'eslint', files: 2, status: 'ok' },
+      { tool: 'ruff', files: 1, status: 'skipped', reason: 'ruff não instalado' },
+      { tool: 'sarif:semgrep.sarif', results: 4, status: 'ok' },
+    ],
+  },
+  secrets: {
+    status: 'failed',
+    mode: 'all',
+    findingsCount: 2,
+    findings: [
+      { name: 'GitHub token', relFile: 'a.js', line: 1, verification: 'ativo' },
+      { name: 'npm token', relFile: 'b.js', line: 2, verification: 'inativo' },
+    ],
+    warningsCount: 1,
+    baselineAcceptedCount: 3,
+    rulesCount: 73,
+    verification: { ativo: 1, inativo: 1, 'não verificado': 0 },
+  },
+  rules: {
+    status: 'failed',
+    results: [
+      { id: 'tests', level: 'fail', status: 'violated', message: 'src sem teste', detail: 'src/a.ts' },
+      { id: 'size', level: 'warn', status: 'violated', message: 'PR grande' },
+      { id: 'title', level: 'warn', status: 'skipped', message: 'título' },
+      { id: 'lock', level: 'fail', status: 'passed', message: 'lockfile' },
+    ],
+    warnings: ['sem dados do PR'],
+  },
+};
+
+const { toolSummaries, toolsTally, collectLocal } = require('./dashboard.cjs');
+const { palette } = require('./lib/console-ui.cjs');
+
+test('toolSummaries: diff com formatos e linguagens, código novo por ferramenta, verify e regras', () => {
+  const [diff, newcode, secrets, rules] = toolSummaries(SAMPLE_TOOLS);
+  assert.deepEqual([diff.tone, diff.value], ['fail', '80%']);
+  assert.deepEqual(
+    diff.details.map((d) => d.text),
+    [
+      'relatórios: coverage/lcov.info (LCOV), coverage.xml (Cobertura)',
+      'JS/TS 100% (6/6)',
+      'Python 50% (2/4)',
+    ],
+  );
+  assert.equal(diff.details[2].tone, 'fail');
+  assert.deepEqual([newcode.tone, newcode.value], ['warn', '1']);
+  assert.deepEqual(
+    newcode.details.map((d) => d.text),
+    [
+      'eslint: 1 achado(s) em 2 arquivo(s)',
+      'ruff: pulado — ruff não instalado',
+      'sarif:semgrep.sarif: 4 resultado(s) lido(s)',
+    ],
+  );
+  assert.equal(secrets.tone, 'fail');
+  assert.match(secrets.caption, /73 regras/);
+  const texts = secrets.details.map((d) => d.text);
+  assert.ok(texts.includes('--verify: 1 ativo · 1 inativo · 0 não verificado'));
+  assert.ok(texts.includes('ATIVO: GitHub token em a.js:1 — revogue agora'));
+  assert.equal(secrets.details.find((d) => d.text.startsWith('ATIVO')).tone, 'fail');
+  assert.deepEqual([rules.tone, rules.value], ['fail', '2/4']);
+  assert.equal(rules.caption, 'violadas · 1 fail · 1 warn · 1 puladas');
+  assert.deepEqual(
+    rules.details.map((d) => [d.tone, d.text]),
+    [
+      ['fail', 'FAIL tests: src sem teste (src/a.ts)'],
+      ['warn', 'WARN size: PR grande'],
+      ['warn', 'sem dados do PR'],
+    ],
+  );
+});
+
+test('toolSummaries: sem relatório pede o comando; skipped, erro, baseline e verify ausente', () => {
+  const empty = toolSummaries({});
+  assert.deepEqual(
+    empty.map((s) => s.caption),
+    ['rode qg diff', 'rode qg newcode', 'rode qg secrets', 'rode qg rules'],
+  );
+  assert.ok(empty.every((s) => s.tone === 'other' && s.value === '—'));
+  const [diff, newcode, secrets, rules] = toolSummaries({
+    diff: { status: 'skipped', reason: 'ci.diffCoverage.enabled = false' },
+    newcode: { mode: 'block', findings: [{ tool: 'ruff' }], tools: [] },
+    secrets: { status: 'baseline-updated', baselineCount: 2, rulesCount: 73 },
+    rules: { status: 'error', reason: 'regra inválida' },
+  });
+  assert.deepEqual([diff.value, diff.caption], ['SKIPPED', 'ci.diffCoverage.enabled = false']);
+  assert.equal(newcode.tone, 'fail');
+  assert.equal(newcode.details[0].text, 'nada a analisar (sem JS/TS/Python alterado)');
+  assert.deepEqual([secrets.value, secrets.caption], ['baseline', '2 aceito(s) · 73 regras']);
+  assert.deepEqual([rules.tone, rules.value, rules.caption], ['fail', 'erro', 'regra inválida']);
+  const clean = toolSummaries({
+    secrets: { status: 'passed', mode: 'diff', findingsCount: 0, rulesCount: 73 },
+    diff: {
+      status: 'passed',
+      pct: 100,
+      coveredLines: 1,
+      totalLines: 1,
+      minDiffCoverage: 90,
+      coverageFiles: ['x'],
+    },
+  });
+  assert.ok(!clean[2].details.some((d) => d.text.includes('--verify')));
+  assert.equal(clean[2].tone, 'ok');
+  assert.equal(clean[0].details[0].text, 'relatórios: x');
+  const warned = toolSummaries({
+    secrets: { status: 'passed-with-warnings', findingsCount: 0, warningsCount: 1 },
+  });
+  assert.equal(warned[2].tone, 'warn');
+});
+
+test('render mostra a seção Ferramentas e o placar no cabeçalho', () => {
+  const out = render('/repo/name', baseState({ tools: SAMPLE_TOOLS }), palette(false), 90);
+  assert.match(out, /FERRAMENTAS/);
+  assert.match(out, /✖ Cobertura do diff\s+80%/);
+  assert.match(out, /relatórios: coverage\/lcov\.info \(LCOV\), coverage\.xml \(Cobertura\)/);
+  assert.match(out, /▲ Código novo\s+1/);
+  assert.match(out, /ruff: pulado — ruff não instalado/);
+  assert.match(out, /ATIVO: GitHub token em a\.js:1 — revogue agora/);
+  assert.match(out, /✖ Regras de PR\s+2\/4/);
+  assert.match(out, /ferramentas 0\/4/);
+  assert.match(render('/repo/name', baseState(), palette(false), 90), /○ Segredos\s+—\s+rode qg secrets/);
+});
+
+test('toolsTally: vazio sem relatório; verde, amarelo e vermelho', () => {
+  const c = palette(false);
+  assert.equal(toolsTally(c, {}), '');
+  assert.equal(toolsTally(c, { rules: { status: 'skipped', reason: 'x' } }), 'ferramentas 1/1');
+  const colored = palette(true);
+  assert.match(toolsTally(colored, { newcode: { findings: [{ tool: 'eslint' }], tools: [] } }), /33m/);
+  assert.match(toolsTally(colored, { rules: { status: 'passed', results: [] } }), /32m/);
+  assert.match(toolsTally(colored, SAMPLE_TOOLS), /31m/);
+});
+
+test('collectLocal lê os relatórios das ferramentas em .quality-gate/reports', (t) => {
+  const dir = makeTempRepo(t);
+  const reports = path.join(dir, '.quality-gate', 'reports');
+  fs.mkdirSync(reports, { recursive: true });
+  fs.writeFileSync(path.join(reports, 'pr-rules.json'), JSON.stringify(SAMPLE_TOOLS.rules));
+  fs.writeFileSync(path.join(reports, 'secrets.json'), '{quebrado');
+  const { tools } = collectLocal(dir);
+  assert.equal(tools.rules.status, 'failed');
+  assert.equal(tools.secrets, null);
+  assert.equal(tools.diff, null);
+});
+
+test('TUI em Ink mostra a caixa FERRAMENTAS com os relatórios', (t) => {
+  const dir = makeTempRepo(t);
+  const reports = path.join(dir, '.quality-gate', 'reports');
+  fs.mkdirSync(reports, { recursive: true });
+  fs.writeFileSync(path.join(reports, 'secrets.json'), JSON.stringify(SAMPLE_TOOLS.secrets));
+  // QG_TUI_ONCE=1: um quadro e sai (sem TTY o Ink só imprime ao desmontar).
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'dashboard-tui.mjs'), dir], {
+    encoding: 'utf8',
+    timeout: 60000,
+    env: { ...process.env, QG_TUI_ONCE: '1' },
+  });
+  assert.match(r.stdout, /FERRAMENTAS/);
+  assert.match(r.stdout, /1 ativo · 1 inativo · 0 não verificado/);
+  assert.match(r.stdout, /rode qg rules/);
 });

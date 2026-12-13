@@ -9,7 +9,7 @@ import path from 'node:path';
 // dashboard.cjs no bundle final quando consegue resolver a dependência estaticamente
 // no grafo de módulos. Um require() via createRequire fica de fora do bundle e quebra
 // em runtime quando o .mjs é copiado sozinho para outro lugar (ver plano).
-import { collectState, formatAge } from '../scripts/dashboard.cjs';
+import { collectState, formatAge, toolSummaries } from '../scripts/dashboard.cjs';
 
 const REFRESH_MS = 5000;
 
@@ -68,6 +68,31 @@ function PrSection({ snapshot, snapshotAge }) {
   );
 }
 
+const TONE = { ok: ['green', '✅'], fail: ['red', '❌'], warn: ['yellow', '⚠️ '], other: ['gray', '○'] };
+
+// Último relatório de qg diff, newcode, secrets e rules (mesmo resumo do texto e do HTML).
+function ToolsSection({ tools }) {
+  const summaries = toolSummaries(tools);
+  const failing = summaries.some((s) => s.tone === 'fail');
+  return (
+    <Box flexDirection="column" borderStyle="round" borderColor={failing ? 'red' : 'green'} paddingX={1} marginTop={1}>
+      <Text bold color={failing ? 'red' : 'green'}>◎ FERRAMENTAS</Text>
+      {summaries.map((s) => (
+        <Box key={s.key} flexDirection="column">
+          <Text>
+            <Text color={TONE[s.tone][0]}>{TONE[s.tone][1]}</Text> {s.title.padEnd(18)}
+            <Text bold color={TONE[s.tone][0]}>{s.value.padEnd(9)}</Text>
+            <Text color="gray">{s.caption}</Text>
+          </Text>
+          {s.details.map((d, i) => (
+            <Text key={i} color={d.tone === 'fail' || d.tone === 'warn' ? TONE[d.tone][0] : 'gray'}>    {d.text}</Text>
+          ))}
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
 function App({ root }) {
   const [state, setState] = useState(() => collectState(root));
   const { exit } = useApp();
@@ -85,9 +110,14 @@ function App({ root }) {
   }, { isActive: Boolean(isRawModeSupported) });
 
   useEffect(() => {
+    // QG_TUI_ONCE=1: desenha um quadro e sai (sem TTY o Ink só imprime ao desmontar; testes e prints).
+    if (process.env.QG_TUI_ONCE === '1') {
+      exit();
+      return undefined;
+    }
     const timer = setInterval(() => setState(collectState(root)), REFRESH_MS);
     return () => clearInterval(timer);
-  }, [root]);
+  }, [root, exit]);
 
   return (
     <Box flexDirection="column">
@@ -96,6 +126,7 @@ function App({ root }) {
       <EstadoSection root={root} state={state} />
       <RatchetSection ratchet={state.ratchet} />
       <PrSection snapshot={state.snapshot} snapshotAge={state.snapshotAge} />
+      <ToolsSection tools={state.tools} />
       <Text color="gray">atualizado {state.now.toLocaleTimeString()} — a cada {REFRESH_MS / 1000}s — [r] refresh agora  [q] sair</Text>
     </Box>
   );

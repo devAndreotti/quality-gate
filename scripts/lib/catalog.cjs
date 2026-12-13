@@ -33,6 +33,7 @@ const CORE = [
   'pr-ai-review.cjs',
   'pr-comment.js',
   'pr-inline-suggest.cjs',
+  'pr-rules.cjs',
   'pr-size.cjs',
   'pr-snapshot.cjs',
   'qg-status.cjs',

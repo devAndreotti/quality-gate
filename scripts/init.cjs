@@ -656,7 +656,7 @@ function printResult(result, write = console.log, plan = false) {
   }
   if (!plan) {
     write(
-      '\nPróximo: revise o diff (git status), rode `yarn qg doctor` (ou `node scripts/qg.cjs doctor`) e commite.',
+      '\nPróximo: revise o diff (git status), rode `qg doctor` (ou `node scripts/qg.cjs doctor`) e commite. Sem baseline, o doctor acusa até você rodar os testes com cobertura e `qg coverage update`.',
     );
   }
 }

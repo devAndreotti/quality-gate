@@ -90,8 +90,17 @@ function delta(current, baseline, higherIsBetter = true) {
 
 function collectCoverage(root) {
   const projectPaths = paths(root);
-  const summary = readJSON(projectPaths.coverageSummary);
-  if (!summary?.total) return null;
+  let summary = readJSON(projectPaths.coverageSummary);
+  if (!summary?.total) {
+    // Sem coverage-summary.json, lê o lcov.info direto (o que o node --test e o c8 geram).
+    try {
+      const lcov = fs.readFileSync(path.join(root, 'coverage', 'lcov.info'), 'utf8');
+      summary = require('./test-coverage-ci.cjs').lcovToCoverageSummary(lcov);
+    } catch {
+      return null;
+    }
+  }
+  if (!summary?.total || summary.total.lines.pct == null) return null;
   const total = summary.total;
   return {
     lines: total.lines.pct,
